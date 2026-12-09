@@ -1,0 +1,14 @@
+{
+  "name": "@hiroba/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "fractional-indexing": "^4.0.0",
+    "yjs": "^13.6.33",
+    "zod": "^4.6.7"
+  }
+}

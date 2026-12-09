@@ -1,0 +1,15 @@
+{
+  "name": "@hiroba/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@hocuspocus/server": "^4.10.0",
+    "lib0": "^0.2.120",
+    "yjs": "^13.6.33"
+  }
+}
