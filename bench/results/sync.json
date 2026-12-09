@@ -1,0 +1,35 @@
+{
+  "n": 5000,
+  "clients": 20,
+  "date": "2026-12-09T04:02:54.898Z",
+  "docBytes": 2116169,
+  "uploadAndValidateMs": 787,
+  "serverHeapForBoardMB": 157.6,
+  "coldJoinMs": 406,
+  "editLatencyMs": {
+    "p50": 1.58,
+    "p95": 4.87,
+    "max": 9.41
+  },
+  "guardCheckMicros": {
+    "p50": 314,
+    "p95": 431,
+    "p99": 824,
+    "max": 202927
+  },
+  "rollbackResyncMs": {
+    "p50": 183.53,
+    "max": 214.53
+  },
+  "guardSingleEditMicros": {
+    "p50": 483,
+    "p95": 4391
+  },
+  "heapPerDocCopyMB": 42,
+  "rollbackMsBySize": {
+    "500": 31.7,
+    "1000": 42.2,
+    "2000": 64.9,
+    "5000": 188.3
+  }
+}

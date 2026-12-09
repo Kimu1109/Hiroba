@@ -20,6 +20,7 @@ afterAll(async () => {
 function connect(board: string, token: string) {
   const doc = new Y.Doc();
   const rejections: string[] = [];
+  let authFailed = "";
   const provider = new HocuspocusProvider({
     url,
     name: board,
@@ -29,10 +30,13 @@ function connect(board: string, token: string) {
       const m = JSON.parse(payload);
       if (m.type === "rejected") rejections.push(m.reason);
     },
+    onAuthenticationFailed: ({ reason }) => {
+      authFailed = reason;
+    },
   });
   open.push(provider);
   const synced = new Promise<void>((res) => provider.on("synced", () => res()));
-  return { doc, provider, synced, rejections };
+  return { doc, provider, synced, rejections, authFailed: () => authFailed };
 }
 
 const until = async (cond: () => boolean, ms = 3000) => {
@@ -124,5 +128,24 @@ describe("board server", () => {
     await until(() => g2.rejections.length > 0);
     expect(g2.rejections[0]).toMatch(/guest editable area/);
     expect(getWidgetsMap(a.doc).has("out")).toBe(false);
+  });
+
+  it("locks out a user who keeps sending rejected updates", async () => {
+    const a = connect("b5", "dev:owner:alice");
+    await a.synced;
+    getWidgetsMap(a.doc).set("L", createWidgetMap(w("alice", { locked: true })));
+    for (let i = 0; i < 2; i++) {
+      const m = connect("b5", "dev:editor:mallet");
+      await m.synced;
+      await until(() => getWidgetsMap(m.doc).has("L"));
+      const L = getWidgetsMap(m.doc).get("L")!;
+      m.doc.transact(() => { L.set("x", 1 + i); L.set("updatedBy", "mallet"); });
+      await until(() => m.rejections.length > 0);
+      m.provider.destroy();
+    }
+    // second rejection -> cooldown: the next connection is refused at auth
+    const again = connect("b5", "dev:editor:mallet");
+    await until(() => again.authFailed() !== "");
+    expect(again.authFailed()).toBe("permission-denied"); // Hocuspocus hides the server-side reason
   });
 });

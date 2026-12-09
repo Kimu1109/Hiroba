@@ -76,7 +76,10 @@ export const LIMITS = {
   maxTextLength: 10_000,
   maxInkPoints: 20_000,
   maxWidgetsPerBoard: 20_000,
-  maxUpdateBytes: 512 * 1024,
+  /** Members may send large updates (imports, offline catch-up). */
+  maxUpdateBytesMember: 16 * 1024 * 1024,
+  /** Anonymous guests are limited hard: a guest edit is a few KB at most. */
+  maxUpdateBytesGuest: 64 * 1024,
 } as const;
 
 export const getWidgetsMap = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>("widgets");

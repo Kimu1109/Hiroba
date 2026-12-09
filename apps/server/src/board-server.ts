@@ -51,6 +51,18 @@ export function createBoardServer(opts: BoardServerOptions = {}) {
   const fileOf = (name: string) => join(opts.dataDir!, `${encodeURIComponent(name)}.ystate`);
   const log = (...a: unknown[]) => opts.log && console.log("[hiroba]", ...a);
 
+  // Rolling back a rejected update rebuilds the shadow doc (O(board size)), so
+  // repeated rejections are a DoS vector. The first one is free (honest races
+  // happen); after that the user is locked out for 2s, 4s, 8s ... up to 5 min.
+  // TODO(M3): also key this by client IP, since guests can mint new ids.
+  const penalties = new Map<string, { count: number; until: number }>();
+  const penalize = (userId: string) => {
+    const p = penalties.get(userId) ?? { count: 0, until: 0 };
+    p.count++;
+    if (p.count >= 2) p.until = Date.now() + Math.min(300_000, 1000 * 2 ** (p.count - 1));
+    penalties.set(userId, p);
+  };
+
   const server = new Server<Ctx>({
     port: opts.port ?? 1234,
     quiet: true,
@@ -59,6 +71,8 @@ export function createBoardServer(opts: BoardServerOptions = {}) {
 
     async onAuthenticate({ token, connectionConfig }) {
       const actor = parseDevToken(token);
+      const p = penalties.get(actor.userId);
+      if (p && p.until > Date.now()) throw new Error(`cooling down after rejected updates (${Math.ceil((p.until - Date.now()) / 1000)}s)`);
       if (actor.role === "viewer") connectionConfig.readOnly = true;
       return { actor } satisfies Ctx;
     },
@@ -100,6 +114,7 @@ export function createBoardServer(opts: BoardServerOptions = {}) {
         stats.lastRejections.unshift({ board: documentName, user: context.actor.userId, reason: r.reason, at: Date.now() });
         stats.lastRejections.length = Math.min(stats.lastRejections.length, 50);
         log("rejected", context.actor, r.reason);
+        penalize(context.actor.userId);
         reject(connection, r.reason);
       }
       stats.accepted++;

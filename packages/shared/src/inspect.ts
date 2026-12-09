@@ -66,7 +66,8 @@ export class BoardGuard {
       return { ...r, micros: Math.round((performance.now() - t0) * 1000) };
     };
 
-    if (update.byteLength > LIMITS.maxUpdateBytes) return { ok: false, reason: "update too large", micros: 0 };
+    const maxBytes = actor.role === "guest" ? LIMITS.maxUpdateBytesGuest : LIMITS.maxUpdateBytesMember;
+    if (update.byteLength > maxBytes) return { ok: false, reason: "update too large", micros: 0 };
 
     let changed: Map<AnyType, Set<string | null>> | null = null;
     const onTx = (tr: Y.Transaction) => {

@@ -1,0 +1,694 @@
+/**
+ * BoardCanvas: the infinite canvas.
+ *
+ * Rendering (hybrid, see docs/M0-REPORT.md):
+ *  - zoom >= lodZoom: widgets are DOM elements inside one "world" element
+ *    whose CSS transform is the camera. Only widgets inside the viewport
+ *    (+ margin) are mounted (R-tree query). The mounted set is recomputed only
+ *    when the camera leaves the rendered area or the zoom changes a lot.
+ *  - zoom <  lodZoom: the DOM layer is emptied and every widget in view is
+ *    drawn as a coloured rectangle on a <canvas>.
+ *
+ * The camera lives outside React; pan/zoom touches one style attribute.
+ */
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Awareness } from "y-protocols/awareness";
+import type { JumpTarget, WidgetData, WidgetType } from "@hiroba/shared";
+import { Camera, cameraHash, parseHash } from "./camera.ts";
+import type { BoardStore, Rect } from "./store.ts";
+import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
+
+export type Tool = "select" | "hand" | "pen" | WidgetType;
+
+export interface CanvasApi {
+  camera: Camera;
+  runAction(a: JumpTarget): void;
+  fitAll(): void;
+  fitSelection(): void;
+}
+
+interface Props {
+  store: BoardStore;
+  camera: Camera;
+  canEdit: boolean;
+  viewMode: boolean;
+  tool: Tool;
+  setTool(t: Tool): void;
+  selection: Set<string>;
+  setSelection(s: Set<string>): void;
+  pickTarget: boolean;
+  onPickTarget(id: string): void;
+  awareness: Awareness | null;
+  lodZoom: number;
+  apiRef: React.MutableRefObject<CanvasApi | null>;
+  onStats(s: { rendered: number; mode: "dom" | "canvas" }): void;
+}
+
+type Gesture =
+  | { kind: "pan"; lx: number; ly: number }
+  | { kind: "pinch"; cx: number; cy: number; dist: number }
+  | { kind: "drag"; sx: number; sy: number; origin: Map<string, { x: number; y: number }>; moved: boolean; widgetId: string; ctrl: boolean }
+  | { kind: "marquee"; sx: number; sy: number; add: boolean }
+  | { kind: "ink"; pts: number[] }
+  | { kind: "resize"; id: string; sx: number; sy: number; ow: number; oh: number };
+
+const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
+  sticky: { w: 160, h: 160, style: { fill: "#fde68a" }, text: "" },
+  text: { w: 240, h: 60, style: { fontSize: 20 }, text: "" },
+  shape: { w: 160, h: 110, style: { fill: "#bfdbfe", stroke: "#334155" }, props: { shape: "rect" }, text: "" },
+  frame: { w: 800, h: 500, props: { title: "新しいフレーム", showInToc: true }, style: {} },
+  button: { w: 160, h: 48, props: { label: "ジャンプ", action: { kind: "jumpToPoint", x: 0, y: 0, zoom: 1 } } },
+};
+
+const TEXT_TYPES = new Set<WidgetType>(["sticky", "text", "shape"]);
+
+/** Frames draw their title above their box; include it when fitting. */
+const withLabel = (w: WidgetData): Rect => (w.type === "frame" ? { x: w.x, y: w.y - 34, w: w.w, h: w.h + 34 } : w);
+
+export function BoardCanvas(p: Props) {
+  const { store, camera } = p;
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const inkRef = useRef<SVGPathElement>(null);
+  const [visible, setVisible] = useState<WidgetData[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
+  const [cursors, setCursors] = useState<{ id: number; x: number; y: number; name: string; color: string }[]>([]);
+  const [, forceRender] = useState(0);
+
+  // mutable interaction state (no re-render)
+  const s = useRef({
+    pointers: new Map<number, { x: number; y: number }>(),
+    gesture: null as Gesture | null,
+    renderedRect: null as Rect | null,
+    renderedZoom: 0,
+    mode: "dom" as "dom" | "canvas",
+    raf: 0,
+    pendingMove: null as [string, { x: number; y: number }][] | null,
+    lastTap: { id: "", t: 0 },
+    space: false,
+    movingTimer: 0,
+    lastCursorSent: 0,
+  }).current;
+
+  // latest props for handlers registered once
+  const pr = useRef(p);
+  pr.current = p;
+
+  // ---------- rendering pipeline ----------
+
+  const recomputeVisible = useCallback(
+    (force: boolean) => {
+      const vp = camera.viewport();
+      const z = camera.zoom;
+      const r = s.renderedRect;
+      const inside = r && vp.x >= r.x && vp.y >= r.y && vp.x + vp.w <= r.x + r.w && vp.y + vp.h <= r.y + r.h;
+      const zoomJump = s.renderedZoom === 0 || z / s.renderedZoom > 1.6 || s.renderedZoom / z > 1.6;
+      if (!force && inside && !zoomJump) return;
+      const mx = vp.w * 0.25;
+      const my = vp.h * 0.25;
+      s.renderedRect = { x: vp.x - mx, y: vp.y - my, w: vp.w + mx * 2, h: vp.h + my * 2 };
+      s.renderedZoom = z;
+      const next = store.query(s.renderedRect);
+      // Mounting newly visible widgets is interruptible: the camera transform
+      // keeps moving every frame while React renders in the background.
+      if (force) setVisible(next);
+      else startTransition(() => setVisible(next));
+    },
+    [camera, store],
+  );
+
+  const drawLod = useCallback(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext("2d")!;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, camera.viewW, camera.viewH);
+    if (s.mode !== "canvas") return;
+    const z = camera.zoom;
+    const items = store.query(camera.viewport());
+    for (const w of items) {
+      const x = (w.x - camera.x) * z;
+      const y = (w.y - camera.y) * z;
+      ctx.fillStyle = lodColor(w);
+      ctx.fillRect(x, y, Math.max(1, w.w * z), Math.max(1, w.h * z));
+      if (w.type === "frame") {
+        ctx.strokeStyle = "rgba(71,85,105,0.5)";
+        ctx.strokeRect(x, y, w.w * z, w.h * z);
+        if (w.w * z > 60) {
+          ctx.fillStyle = "#475569";
+          ctx.font = "11px system-ui, sans-serif";
+          ctx.fillText(String(w.props.title ?? ""), x + 2, y - 3);
+        }
+      }
+      if (pr.current.selection.has(w.id)) {
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, w.w * z, w.h * z);
+        ctx.lineWidth = 1;
+      }
+    }
+  }, [camera, store]);
+
+  const applyCamera = useCallback(() => {
+    s.raf = 0;
+    const world = worldRef.current;
+    if (!world) return;
+    const z = camera.zoom;
+    world.style.transform = `translate(${-camera.x * z}px, ${-camera.y * z}px) scale(${z})`;
+    world.style.setProperty("--iz", String(1 / z));
+    // mid zoom: cheaper painting (no shadows) while text is still readable
+    world.classList.toggle("far", z < pr.current.lodZoom * 1.6);
+    const wantCanvas = pr.current.lodZoom > 0 && z < pr.current.lodZoom;
+    if (wantCanvas !== (s.mode === "canvas")) {
+      s.mode = wantCanvas ? "canvas" : "dom";
+      s.renderedRect = null;
+      if (wantCanvas) setVisible([]);
+      world.style.display = wantCanvas ? "none" : "";
+      pr.current.onStats({ rendered: 0, mode: s.mode });
+    }
+    if (s.mode === "canvas") drawLod();
+    else {
+      if (s.renderedRect === null) drawLod(); // clear once
+      recomputeVisible(false);
+    }
+    // promote the layer while moving; drop it when idle so text re-rasterises sharply
+    world.classList.add("moving");
+    clearTimeout(s.movingTimer);
+    s.movingTimer = window.setTimeout(() => world.classList.remove("moving"), 160);
+  }, [camera, drawLod, recomputeVisible, s]);
+
+  const scheduleCamera = useCallback(() => {
+    if (!s.raf) s.raf = requestAnimationFrame(applyCamera);
+  }, [applyCamera, s]);
+
+  // viewport size
+  useLayoutEffect(() => {
+    const el = viewportRef.current!;
+    const resize = () => {
+      const r = el.getBoundingClientRect();
+      camera.viewW = r.width;
+      camera.viewH = r.height;
+      const phone = r.width < 768;
+      camera.insets = { top: 56, left: phone ? 0 : 64, right: 0, bottom: phone ? 72 : 0 };
+      const c = canvasRef.current!;
+      const dpr = window.devicePixelRatio || 1;
+      c.width = Math.round(r.width * dpr);
+      c.height = Math.round(r.height * dpr);
+      s.renderedRect = null;
+      applyCamera();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(el);
+    resize();
+    return () => ro.disconnect();
+  }, [camera, applyCamera, s]);
+
+  useEffect(() => camera.onChange(scheduleCamera), [camera, scheduleCamera]);
+
+  // store changes: refresh the mounted set / canvas
+  useEffect(
+    () =>
+      store.subscribe(() => {
+        if (s.mode === "canvas") drawLod();
+        else recomputeVisible(true);
+        forceRender((n) => n + 1);
+      }),
+    [store, drawLod, recomputeVisible, s],
+  );
+
+  useEffect(() => {
+    pr.current.onStats({ rendered: visible.length, mode: s.mode });
+  }, [visible, s]);
+
+  useEffect(() => {
+    if (s.mode === "canvas") drawLod();
+  }, [p.selection, drawLod, s]);
+
+  // ---------- jumps & deep links ----------
+
+  const runAction = useCallback(
+    (a: JumpTarget) => {
+      if (a.kind === "openUrl") {
+        window.open(a.url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      history.pushState(null, "", cameraHash(camera)); // so Back returns here
+      if (a.kind === "jumpToPoint") {
+        camera.animateTo(camera.centeredOn(a.x, a.y, a.zoom ?? camera.zoom));
+        history.replaceState(null, "", `#x=${Math.round(a.x)}&y=${Math.round(a.y)}&z=${a.zoom ?? +camera.zoom.toFixed(3)}`);
+      } else {
+        const w = store.widgets.get(a.widgetId);
+        if (!w) return;
+        camera.animateTo(camera.fitting(withLabel(w)));
+        history.replaceState(null, "", `#w=${a.widgetId}`);
+      }
+    },
+    [camera, store],
+  );
+
+  const fitRect = useCallback((r: Rect | null) => r && camera.animateTo(camera.fitting(r, 48, 1)), [camera]);
+
+  useEffect(() => {
+    p.apiRef.current = {
+      camera,
+      runAction,
+      fitAll: () => fitRect(store.bounds()),
+      fitSelection: () => {
+        const ws = [...pr.current.selection].map((id) => store.widgets.get(id)).filter(Boolean) as WidgetData[];
+        if (!ws.length) return;
+        const x = Math.min(...ws.map((w) => w.x));
+        const y = Math.min(...ws.map((w) => w.y));
+        fitRect({ x, y, w: Math.max(...ws.map((w) => w.x + w.w)) - x, h: Math.max(...ws.map((w) => w.y + w.h)) - y });
+      },
+    };
+  });
+
+  // initial view: URL hash > board initialView > fit
+  useEffect(() => {
+    const goHash = (animate: boolean) => {
+      const h = parseHash(location.hash);
+      if (!h) return false;
+      let to;
+      if (h.kind === "point") to = camera.centeredOn(h.x, h.y, h.zoom);
+      else {
+        const w = store.widgets.get(h.id);
+        if (!w) return false;
+        to = camera.fitting(withLabel(w));
+      }
+      if (animate) camera.animateTo(to);
+      else camera.set(to);
+      return true;
+    };
+    if (!goHash(false)) {
+      const iv = store.meta.initialView;
+      if (iv) camera.set(camera.centeredOn(iv.x, iv.y, iv.zoom));
+    }
+    const onPop = () => goHash(true);
+    window.addEventListener("popstate", onPop);
+    // keep the URL in sync with the camera (replaceState, debounced)
+    let t = 0;
+    const off = camera.onChange(() => {
+      clearTimeout(t);
+      t = window.setTimeout(() => history.replaceState(null, "", cameraHash(camera)), 400);
+    });
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      off();
+      clearTimeout(t);
+    };
+  }, [camera, store]);
+
+  // ---------- presence ----------
+
+  useEffect(() => {
+    const aw = p.awareness;
+    if (!aw) return;
+    const update = () => {
+      const out: typeof cursors = [];
+      aw.getStates().forEach((st, id) => {
+        if (id === aw.clientID || !st.cursor || !st.user) return;
+        out.push({ id, x: st.cursor.x, y: st.cursor.y, name: st.user.name, color: st.user.color });
+      });
+      setCursors(out);
+    };
+    aw.on("change", update);
+    return () => aw.off("change", update);
+  }, [p.awareness]);
+
+  // ---------- input ----------
+
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = viewportRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const flushMove = useCallback(() => {
+    if (s.pendingMove) {
+      store.updateMany(s.pendingMove);
+      s.pendingMove = null;
+    }
+  }, [store, s]);
+
+  const createAt = (type: WidgetType, wx: number, wy: number) => {
+    const d = CREATE_DEFAULTS[type] ?? {};
+    const w = d.w ?? 160;
+    const h = d.h ?? 160;
+    const id = store.create({ type, x: Math.round(wx - w / 2), y: Math.round(wy - h / 2), w, h, ...d } as WidgetData);
+    p.setSelection(new Set([id]));
+    p.setTool("select");
+    if (TEXT_TYPES.has(type)) setEditing(id);
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest(".text-edit")) return;
+    // stop the compat mousedown from moving focus (it would blur a text box we open below)
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+    viewportRef.current!.setPointerCapture(e.pointerId);
+    const pt = local(e);
+    s.pointers.set(e.pointerId, pt);
+    camera.stopAnimation();
+
+    if (s.pointers.size === 2) {
+      // second finger: switch whatever we were doing to pinch
+      if (s.gesture?.kind === "drag") flushMove();
+      const [a, b] = [...s.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      s.gesture = { kind: "pinch", cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) };
+      return;
+    }
+    if (s.pointers.size > 2) return;
+
+    const { tool, canEdit, viewMode } = pr.current;
+    const world = camera.toWorld(pt.x, pt.y);
+    if (editing) setEditing(null);
+
+    if (e.button === 1 || tool === "hand" || s.space) {
+      s.gesture = { kind: "pan", lx: pt.x, ly: pt.y };
+      return;
+    }
+    if (tool === "pen" && canEdit && !viewMode) {
+      s.gesture = { kind: "ink", pts: [world.x, world.y] };
+      inkRef.current?.setAttribute("d", "");
+      return;
+    }
+    const target = e.target as HTMLElement;
+    const wid = target.closest<HTMLElement>("[data-wid]")?.dataset.wid;
+    const handle = target.closest<HTMLElement>("[data-handle]");
+    if (handle && canEdit) {
+      const w = store.widgets.get(handle.dataset.handle!);
+      if (w) s.gesture = { kind: "resize", id: w.id, sx: pt.x, sy: pt.y, ow: w.w, oh: w.h };
+      return;
+    }
+    if (tool !== "select" && tool !== "pen" && canEdit && !viewMode) {
+      createAt(tool, world.x, world.y);
+      return;
+    }
+    if (wid) {
+      if (pr.current.pickTarget) {
+        pr.current.onPickTarget(wid);
+        return;
+      }
+      const sel = new Set(pr.current.selection);
+      if (e.shiftKey) sel.has(wid) ? sel.delete(wid) : sel.add(wid);
+      else if (!sel.has(wid)) {
+        sel.clear();
+        sel.add(wid);
+      }
+      if (!viewMode) p.setSelection(sel);
+      const origin = new Map<string, { x: number; y: number }>();
+      if (canEdit && !viewMode)
+        for (const id of sel) {
+          const w = store.widgets.get(id);
+          if (w && !w.locked) origin.set(id, { x: w.x, y: w.y });
+        }
+      s.gesture = { kind: "drag", sx: pt.x, sy: pt.y, origin, moved: false, widgetId: wid, ctrl: e.ctrlKey || e.metaKey };
+      return;
+    }
+    // empty space
+    if (e.pointerType === "touch" || viewMode) s.gesture = { kind: "pan", lx: pt.x, ly: pt.y };
+    else {
+      s.gesture = { kind: "marquee", sx: pt.x, sy: pt.y, add: e.shiftKey };
+      if (!e.shiftKey) p.setSelection(new Set());
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const pt = local(e);
+    if (s.pointers.has(e.pointerId)) s.pointers.set(e.pointerId, pt);
+    const aw = pr.current.awareness;
+    if (aw && performance.now() - s.lastCursorSent > 40) {
+      s.lastCursorSent = performance.now();
+      aw.setLocalStateField("cursor", camera.toWorld(pt.x, pt.y));
+    }
+    const g = s.gesture;
+    if (!g) return;
+    switch (g.kind) {
+      case "pan":
+        camera.panBy(pt.x - g.lx, pt.y - g.ly);
+        g.lx = pt.x;
+        g.ly = pt.y;
+        break;
+      case "pinch": {
+        const ps = [...s.pointers.values()];
+        if (ps.length < 2) return;
+        const [a, b] = ps as [{ x: number; y: number }, { x: number; y: number }];
+        const cx = (a.x + b.x) / 2;
+        const cy = (a.y + b.y) / 2;
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        camera.zoomAt(cx, cy, dist / (g.dist || dist));
+        camera.panBy(cx - g.cx, cy - g.cy);
+        Object.assign(g, { cx, cy, dist });
+        break;
+      }
+      case "drag": {
+        const dx = (pt.x - g.sx) / camera.zoom;
+        const dy = (pt.y - g.sy) / camera.zoom;
+        if (!g.moved && Math.hypot(pt.x - g.sx, pt.y - g.sy) < 4) return;
+        g.moved = true;
+        if (g.origin.size === 0) return;
+        s.pendingMove = [...g.origin].map(([id, o]) => [id, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }]);
+        requestAnimationFrame(flushMove); // at most one Yjs transaction per frame
+        break;
+      }
+      case "marquee":
+        setMarquee({ x: Math.min(g.sx, pt.x), y: Math.min(g.sy, pt.y), w: Math.abs(pt.x - g.sx), h: Math.abs(pt.y - g.sy) });
+        break;
+      case "ink": {
+        const w = camera.toWorld(pt.x, pt.y);
+        const lx = g.pts[g.pts.length - 2]!;
+        const ly = g.pts[g.pts.length - 1]!;
+        if (Math.hypot(w.x - lx, w.y - ly) * camera.zoom < 2) return;
+        g.pts.push(w.x, w.y);
+        inkRef.current?.setAttribute("d", inkPath(g.pts));
+        break;
+      }
+      case "resize": {
+        const nw = Math.max(20, Math.round(g.ow + (pt.x - g.sx) / camera.zoom));
+        const nh = Math.max(20, Math.round(g.oh + (pt.y - g.sy) / camera.zoom));
+        s.pendingMove = null;
+        store.update(g.id, { w: nw, h: nh });
+        break;
+      }
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    s.pointers.delete(e.pointerId);
+    const g = s.gesture;
+    if (g?.kind === "pinch") {
+      // lift one finger: continue panning with the other
+      const rest = [...s.pointers.values()][0];
+      s.gesture = rest ? { kind: "pan", lx: rest.x, ly: rest.y } : null;
+      return;
+    }
+    s.gesture = null;
+    if (!g) return;
+    const pt = local(e);
+    switch (g.kind) {
+      case "drag": {
+        flushMove();
+        if (g.moved) break;
+        const w = store.widgets.get(g.widgetId);
+        if (!w) break;
+        // buttons fire in view mode, for viewers, or with Ctrl/Cmd+click while editing
+        if (w.type === "button" && (pr.current.viewMode || !pr.current.canEdit || g.ctrl)) {
+          runAction(w.props.action as JumpTarget);
+          break;
+        }
+        // double tap / double click to edit text
+        const now = performance.now();
+        if (s.lastTap.id === w.id && now - s.lastTap.t < 350 && TEXT_TYPES.has(w.type) && pr.current.canEdit && !pr.current.viewMode && !w.locked) {
+          setEditing(w.id);
+          s.lastTap = { id: "", t: 0 };
+        } else s.lastTap = { id: w.id, t: now };
+        break;
+      }
+      case "marquee": {
+        setMarquee(null);
+        const a = camera.toWorld(Math.min(g.sx, pt.x), Math.min(g.sy, pt.y));
+        const b = camera.toWorld(Math.max(g.sx, pt.x), Math.max(g.sy, pt.y));
+        if (b.x - a.x < 1 && b.y - a.y < 1) break;
+        const sel = new Set(g.add ? pr.current.selection : []);
+        for (const w of store.query({ x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y })) {
+          const inside = w.x >= a.x && w.y >= a.y && w.x + w.w <= b.x && w.y + w.h <= b.y;
+          if (w.type !== "frame" || inside) sel.add(w.id);
+        }
+        p.setSelection(sel);
+        break;
+      }
+      case "ink": {
+        inkRef.current?.setAttribute("d", "");
+        if (g.pts.length < 4) break;
+        const xs = g.pts.filter((_, i) => i % 2 === 0);
+        const ys = g.pts.filter((_, i) => i % 2 === 1);
+        const pad = 4;
+        const x0 = Math.floor(Math.min(...xs) - pad);
+        const y0 = Math.floor(Math.max(Math.min(...ys) - pad, -1e7));
+        const pts = g.pts.map((v, i) => Math.round((v - (i % 2 === 0 ? x0 : y0)) * 10) / 10);
+        store.create({
+          type: "ink",
+          x: x0,
+          y: y0,
+          w: Math.ceil(Math.max(...xs) - x0 + pad),
+          h: Math.ceil(Math.max(...ys) - y0 + pad),
+          props: { points: pts, color: "#1e293b", width: 3 },
+        });
+        break;
+      }
+      case "pan":
+        // tap on empty space with touch clears the selection
+        if (e.pointerType === "touch" && Math.hypot(pt.x - g.lx, pt.y - g.ly) < 4 && !pr.current.viewMode) p.setSelection(new Set());
+        break;
+    }
+  };
+
+  // wheel: pan, or zoom with Ctrl (also what trackpad pinch sends)
+  useEffect(() => {
+    const el = viewportRef.current!;
+    const onWheel = (e: WheelEvent) => {
+      if ((e.target as HTMLElement).closest(".text-edit")) return;
+      e.preventDefault();
+      const pt = local(e);
+      if (e.ctrlKey || e.metaKey) camera.zoomAt(pt.x, pt.y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)));
+      else camera.panBy(-(e.shiftKey ? e.deltaY : e.deltaX), -(e.shiftKey ? 0 : e.deltaY));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [camera]);
+
+  // keyboard
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable]")) return;
+      const P = pr.current;
+      const mod = e.ctrlKey || e.metaKey;
+      const sel = [...P.selection];
+      if (e.key === " ") {
+        s.space = true;
+        viewportRef.current!.classList.add("grab");
+        e.preventDefault();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        e.shiftKey ? store.undo.redo() : store.undo.undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "y") return void (e.preventDefault(), store.undo.redo());
+      if (mod && e.key.toLowerCase() === "a") return void (e.preventDefault(), P.setSelection(new Set(store.widgets.keys())));
+      if (e.key === "Escape") return void (P.setSelection(new Set()), P.setTool("select"));
+      if (e.key === "0" && !mod) return camera.animateTo(camera.centeredOn(camera.center().x, camera.center().y, 1));
+      if (e.key === "1" && !mod) return p.apiRef.current?.fitAll();
+      if (e.key === "2" && !mod) return p.apiRef.current?.fitSelection();
+      if (e.key === "+" || e.key === "=") return camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 1.25);
+      if (e.key === "-") return camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8);
+
+      const editable = P.canEdit && !P.viewMode;
+      if (sel.length && editable) {
+        if (e.key === "Delete" || e.key === "Backspace") {
+          store.remove(sel.filter((id) => !store.widgets.get(id)?.locked));
+          P.setSelection(new Set());
+          return;
+        }
+        const step = e.shiftKey ? 10 : 1;
+        const arrows: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+        if (arrows[e.key]) {
+          e.preventDefault();
+          const [dx, dy] = arrows[e.key]!;
+          store.updateMany(sel.flatMap((id) => {
+            const w = store.widgets.get(id);
+            return w && !w.locked ? [[id, { x: w.x + dx, y: w.y + dy }] as [string, { x: number; y: number }]] : [];
+          }));
+          return;
+        }
+        if (mod && e.key.toLowerCase() === "d") {
+          e.preventDefault();
+          const ids = sel.map((id) => {
+            const w = store.widgets.get(id)!;
+            const { id: _i, z: _z, createdAt: _c, createdBy: _b, updatedAt: _u, updatedBy: _ub, locked: _l, ...rest } = w;
+            return store.create({ ...rest, x: w.x + 24, y: w.y + 24 });
+          });
+          P.setSelection(new Set(ids));
+          return;
+        }
+        if (mod && e.key === "]") return store.bringToFront(sel);
+        if (mod && e.key === "[") return store.sendToBack(sel);
+        if (mod && e.shiftKey && e.key.toLowerCase() === "l") {
+          e.preventDefault();
+          const lock = !sel.every((id) => store.widgets.get(id)?.locked);
+          return store.updateMany(sel.map((id) => [id, { locked: lock }]));
+        }
+        if (e.key === "Enter" && sel.length === 1 && TEXT_TYPES.has(store.widgets.get(sel[0]!)!.type)) {
+          e.preventDefault();
+          return setEditing(sel[0]!);
+        }
+      }
+      if (mod || e.altKey) return;
+      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame" };
+      const tool = tools[e.key.toLowerCase()];
+      if (tool) P.setTool(tool);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === " ") {
+        s.space = false;
+        viewportRef.current?.classList.remove("grab");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [camera, store, s, p.apiRef]);
+
+  const onTextChange = useCallback((id: string, text: string) => store.setText(id, text), [store]);
+  const onEditEnd = useCallback(() => setEditing(null), []);
+
+  const single = p.selection.size === 1 ? store.widgets.get([...p.selection][0]!) : undefined;
+
+  return (
+    <div
+      ref={viewportRef}
+      className={`viewport tool-${p.tool}${p.pickTarget ? " picking" : ""}${p.viewMode ? " view-mode" : ""}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <canvas ref={canvasRef} className="lod" />
+      <div ref={worldRef} className="world">
+        {visible.map((w) => (
+          <WidgetView
+            key={w.id}
+            w={store.widgets.get(w.id) ?? w}
+            selected={p.selection.has(w.id)}
+            editing={editing === w.id}
+            onTextChange={onTextChange}
+            onEditEnd={onEditEnd}
+          />
+        ))}
+        {single && p.canEdit && !p.viewMode && !single.locked && (
+          <div className="handle" data-handle={single.id} style={{ transform: `translate(${single.x + single.w}px, ${single.y + single.h}px) scale(var(--iz))` }} />
+        )}
+        <svg className="ink-preview">
+          <path ref={inkRef} fill="none" stroke="#1e293b" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        {cursors.map((c) => (
+          <div key={c.id} className="cursor" style={{ transform: `translate(${c.x}px, ${c.y}px) scale(var(--iz))`, color: c.color }}>
+            <svg width="16" height="20" viewBox="0 0 16 20">
+              <path d="M0 0 L0 16 L4.5 12 L7.5 19 L10 18 L7 11 L13 11 Z" fill="currentColor" stroke="white" strokeWidth="1.2" />
+            </svg>
+            <span style={{ background: c.color }}>{c.name}</span>
+          </div>
+        ))}
+      </div>
+      {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
+    </div>
+  );
+}
