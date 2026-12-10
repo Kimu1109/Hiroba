@@ -138,7 +138,7 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
               </div>
               {list.slice(0, max).map((e) => (
                 <button key={e.id} className={`cal-ev${e.allDay ? " allday" : ""}${e.source ? " ext" : ""}`} onClick={() => setDialog({ event: e })} title={e.title}>
-                  {e.source && <Ico icon={e.readOnly ? IconRepeat : e.source === "google" ? IconBrandGoogle : IconCloud} size={11} className="cal-src" />}
+                  {e.source && <Ico icon={e.series ? IconRepeat : e.source === "google" ? IconBrandGoogle : IconCloud} size={11} className="cal-src" />}
                   {!e.allDay && <span className="cal-time">{hm(new Date(e.startsAt))}</span>} {e.title}
                 </button>
               ))}
@@ -153,7 +153,7 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
           <EventDialog
             event={dialog.event}
             day={dialog.day}
-            canEdit={canEdit && !dialog.event?.readOnly}
+            canEdit={canEdit}
             onClose={() => setDialog(null)}
             onSave={async (e, id) => {
               await boardApi.saveEvent(board.boardId, calId, e, id);
@@ -259,7 +259,7 @@ function EventDialog({
           メモ
           <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} readOnly={readOnly} />
         </label>
-        {event?.readOnly && <p className="small muted">繰り返しの予定です。変更は元のカレンダー (Google / iCloud など) で行ってください。</p>}
+        {event?.series && <p className="small muted">繰り返しの予定です。ここでの変更・削除は、この回だけに反映されます (元のカレンダーにも反映)。</p>}
         {error && <p className="error">{error}</p>}
         {!readOnly && (
           <div className="row-between">

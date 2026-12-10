@@ -8,7 +8,13 @@
  */
 import { XMLParser } from "fast-xml-parser";
 import { safeRequest, type Response } from "../net.ts";
-import { editCalendarObject, newCalendarObject, readEvents } from "./ics.ts";
+import { editCalendarObject, editOccurrence, newCalendarObject, readEvents, removeOccurrence } from "./ics.ts";
+
+/** "<href>#<recurrence id>" for one occurrence of a series, else just the href */
+const splitId = (id: string): [string, string | null] => {
+  const i = id.indexOf("#");
+  return i < 0 ? [id, null] : [id.slice(0, i), id.slice(i + 1)];
+};
 import { clampFields, RemoteAuthError, RemoteConflict, RemoteError, type EventFields, type Provider, type RemoteCalendar, type RemoteEvent } from "./types.ts";
 
 export const ICLOUD_URL = "https://caldav.icloud.com/";
@@ -173,11 +179,12 @@ export class CalDavProvider implements Provider {
   }
 
   async get(_calendarId: string, id: string): Promise<RemoteEvent | null> {
-    if (id.includes("#")) return null; // occurrences are read-only and never fetched one by one
-    const o = await this.fetchObject(id);
+    const [href, rid] = splitId(id);
+    const o = await this.fetchObject(href);
     if (!o) return null;
-    const far = { from: new Date(0), to: new Date(8.64e15) };
-    return this.toRemote(id, o.etag, o.ics, far.from, far.to)[0] ?? null;
+    // a long window: the series may have started years ago
+    const evs = this.toRemote(href, o.etag, o.ics, new Date(Date.now() - 20 * 365 * 86400_000), new Date(Date.now() + 20 * 365 * 86400_000));
+    return (rid ? evs.find((e) => e.id === id) : evs[0]) ?? null;
   }
 
   private async etagOf(href: string, r: Response) {
@@ -195,21 +202,34 @@ export class CalDavProvider implements Provider {
   }
 
   async update(_calendarId: string, id: string, etag: string | null, e: EventFields) {
-    if (id.includes("#")) throw new RemoteError("繰り返しの予定は元のカレンダーで編集してください");
-    const cur = await this.fetchObject(id);
+    const [href, rid] = splitId(id);
+    const cur = await this.fetchObject(href);
     if (!cur) throw new RemoteConflict("deleted on the server");
-    if (etag && cur.etag && cur.etag !== etag) throw new RemoteConflict("changed on the server");
-    const r = await this.req("PUT", id, {
-      body: editCalendarObject(cur.ics, e),
+    // one occurrence: the etag covers the whole series, which a sibling occurrence may just have changed; only whole-event edits compare it
+    if (!rid && etag && cur.etag && cur.etag !== etag) throw new RemoteConflict("changed on the server");
+    const r = await this.req("PUT", href, {
+      body: rid ? editOccurrence(cur.ics, rid, e) : editCalendarObject(cur.ics, e),
       headers: { "content-type": "text/calendar; charset=utf-8", ...(cur.etag ? { "if-match": cur.etag } : {}) },
     });
     if (r.status === 412) throw new RemoteConflict("changed on the server");
     if (r.status !== 201 && r.status !== 204 && r.status !== 200) throw new RemoteError(`update event: HTTP ${r.status}`);
-    return { etag: await this.etagOf(id, r), updated: new Date() };
+    return { etag: await this.etagOf(href, r), updated: new Date() };
   }
 
   async remove(_calendarId: string, id: string, etag: string | null) {
-    if (id.includes("#")) throw new RemoteError("繰り返しの予定は元のカレンダーで削除してください");
+    const [href, rid] = splitId(id);
+    if (rid) {
+      // one occurrence goes: the series gets an EXDATE
+      const cur = await this.fetchObject(href);
+      if (!cur) return;
+      const r = await this.req("PUT", href, {
+        body: removeOccurrence(cur.ics, rid),
+        headers: { "content-type": "text/calendar; charset=utf-8", ...(cur.etag ? { "if-match": cur.etag } : {}) },
+      });
+      if (r.status === 412) throw new RemoteConflict("changed on the server");
+      if (r.status < 200 || r.status >= 300) throw new RemoteError(`delete occurrence: HTTP ${r.status}`);
+      return;
+    }
     const r = await this.req("DELETE", this.sameOrigin(id), { headers: etag ? { "if-match": etag } : {} });
     if (r.status === 412) throw new RemoteConflict("changed on the server");
     if (r.status === 404 || r.status === 410) return;

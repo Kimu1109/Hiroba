@@ -164,3 +164,59 @@ export function editCalendarObject(ics: string, e: EventFields): string {
   v.updatePropertyWithValue("sequence", seq + 1);
   return cal.toString();
 }
+
+/** The series (master VEVENT) and, if any, the override for one occurrence. */
+function seriesParts(cal: ICAL.Component, recurrenceId: string) {
+  const vevents = cal.getAllSubcomponents("vevent");
+  const master = vevents.find((x) => !x.hasProperty("recurrence-id"));
+  if (!master) throw new Error("no recurring event in calendar object");
+  const override = vevents.find((x) => {
+    const v = x.getFirstPropertyValue("recurrence-id");
+    return v instanceof ICAL.Time && v.toString() === recurrenceId;
+  });
+  return { master, override };
+}
+
+/** RECURRENCE-ID / EXDATE value for an occurrence, in the same form (zone, date or date-time) as the series' DTSTART. */
+function occurrenceProperty(name: string, master: ICAL.Component, recurrenceId: string) {
+  const start = master.getFirstProperty("dtstart")!;
+  const prop = new ICAL.Property(name);
+  const t = ICAL.Time.fromString(recurrenceId, null);
+  const tzid = start.getParameter("tzid") as string | undefined;
+  if (tzid && !t.isDate) prop.setParameter("tzid", tzid);
+  prop.setValue(t);
+  return prop;
+}
+
+/** Change one occurrence of a series: an override VEVENT (RECURRENCE-ID) carrying the new fields. */
+export function editOccurrence(ics: string, recurrenceId: string, e: EventFields): string {
+  const cal = new ICAL.Component(ICAL.parse(ics));
+  registerZones(cal);
+  const { master, override } = seriesParts(cal, recurrenceId);
+  let v = override;
+  if (!v) {
+    v = new ICAL.Component("vevent");
+    v.updatePropertyWithValue("uid", text(master, "uid"));
+    v.addProperty(occurrenceProperty("recurrence-id", master, recurrenceId));
+    for (const name of ["location", "categories", "class", "transp"]) {
+      const p = master.getFirstProperty(name);
+      if (p) v.addProperty(ICAL.Property.fromString(p.toICALString()));
+    }
+    cal.addSubcomponent(v);
+  }
+  setFields(v, e);
+  v.updatePropertyWithValue("sequence", Number(v.getFirstPropertyValue("sequence") ?? master.getFirstPropertyValue("sequence") ?? 0) + 1);
+  return cal.toString();
+}
+
+/** Delete one occurrence of a series: EXDATE on the series, and its override (if any) goes. */
+export function removeOccurrence(ics: string, recurrenceId: string): string {
+  const cal = new ICAL.Component(ICAL.parse(ics));
+  registerZones(cal);
+  const { master, override } = seriesParts(cal, recurrenceId);
+  if (override) cal.removeSubcomponent(override);
+  master.addProperty(occurrenceProperty("exdate", master, recurrenceId));
+  master.updatePropertyWithValue("last-modified", utcTime(new Date()));
+  return cal.toString();
+}
+

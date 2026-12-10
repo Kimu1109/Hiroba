@@ -19,7 +19,7 @@ const icsTime = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{
 const events = async (c: Client, cal: string) =>
   (
     await c.req("GET", `/api/boards/${boardId}/calendars/${cal}/events?from=${encodeURIComponent(at(-48).toISOString())}&to=${encodeURIComponent(at(24 * 30).toISOString())}`)
-  ).json.events as { id: string; title: string; note: string; source: string | null; readOnly: boolean; startsAt: string }[];
+  ).json.events as { id: string; title: string; note: string; source: string | null; series: boolean; startsAt: string }[];
 const links = async (cal: string) => (await owner.req("GET", `/api/boards/${boardId}/calendars/${cal}/links`)).json.links;
 const run = (linkId: string) => t.server.calendars.run(linkId);
 /** GET without following the redirect */
@@ -72,13 +72,16 @@ describe("Google Calendar", () => {
     linkId = l.id;
     await run(linkId);
     const evs = await events(owner, "gcal");
-    expect(evs.map((e) => [e.title, e.source, e.readOnly])).toEqual([
+    expect(evs.map((e) => [e.title, e.source, e.series])).toEqual([
       ["歯医者", "google", false],
       ["定例", "google", true],
       ["休み", "google", false],
     ]);
     const weekly = evs.find((e) => e.title === "定例")!;
-    expect((await owner.req("PUT", `/api/boards/${boardId}/calendars/gcal/events/${weekly.id}`, { title: "x", startsAt: at(1).toISOString(), endsAt: at(2).toISOString() })).status).toBe(409);
+    // one occurrence of a series can be changed: Google keeps it as an exception of that instance
+    expect((await owner.req("PUT", `/api/boards/${boardId}/calendars/gcal/events/${weekly.id}`, { title: "定例 (この回だけ)", startsAt: at(24).toISOString(), endsAt: at(26).toISOString() })).status).toBe(200);
+    await run(linkId);
+    expect(google.events.get("weekly_1")).toMatchObject({ summary: "定例 (この回だけ)", end: { dateTime: at(26).toISOString() } });
   });
 
   it("pushes board edits: create, change, delete", async () => {
@@ -232,6 +235,36 @@ END:VEVENT`),
     await run(linkId);
     const titles = (await events(owner, "dcal")).map((e) => e.title);
     expect(titles).toEqual(expect.arrayContaining(["出張 (中止)", "記念日", "ボードから"]));
+  });
+
+  it("changes or deletes one occurrence of a series (RECURRENCE-ID override, EXDATE)", async () => {
+    const day = (h: number) => icsTime(at(h)).slice(0, -1);
+    dav.store(
+      `${dav.collection}weekly.ics`,
+      vcal(`BEGIN:VEVENT
+UID:weekly
+DTSTAMP:20260101T000000Z
+DTSTART;TZID=Asia/Tokyo:${day(9 + 24 * 3)}
+DTEND;TZID=Asia/Tokyo:${day(10 + 24 * 3)}
+RRULE:FREQ=WEEKLY;COUNT=3
+SUMMARY:週次
+END:VEVENT`),
+    );
+    await run(linkId);
+    const occ = (await events(owner, "dcal")).filter((e) => e.title === "週次");
+    expect(occ).toHaveLength(3);
+    expect(occ.every((e) => e.series)).toBe(true);
+    await owner.req("PUT", `/api/boards/${boardId}/calendars/dcal/events/${occ[1]!.id}`, { title: "週次 (祝日のため変更)", startsAt: at(24 * 10 + 2).toISOString(), endsAt: at(24 * 10 + 3).toISOString() });
+    await owner.req("DELETE", `/api/boards/${boardId}/calendars/dcal/events/${occ[2]!.id}`);
+    await run(linkId);
+    const ics = dav.objects.get(`${dav.collection}weekly.ics`)!.ics;
+    expect(ics).toContain("RECURRENCE-ID;TZID=Asia/Tokyo:");
+    expect(ics).toContain("SUMMARY:週次 (祝日のため変更)");
+    expect(ics).toContain("EXDATE;TZID=Asia/Tokyo:");
+    // the board reads back the same thing from the server
+    await run(linkId);
+    const after = (await events(owner, "dcal")).filter((e) => e.title.startsWith("週次")).map((e) => e.title);
+    expect(after).toEqual(["週次", "週次 (祝日のため変更)"]);
   });
 
   it("never lets a CalDAV address reach private networks in production", async () => {

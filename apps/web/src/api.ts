@@ -155,8 +155,8 @@ export interface CalendarEvent {
   note: string;
   /** set when the event comes from (or goes to) an external calendar */
   source?: "google" | "caldav" | null;
-  /** occurrence of an external recurring series */
-  readOnly?: boolean;
+  /** one occurrence of an external recurring series (edits change that occurrence only) */
+  series?: boolean;
 }
 
 export interface CalendarLink {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editCalendarObject, newCalendarObject, readEvents, wallToUtc } from "../src/calsync/ics.ts";
+import { editCalendarObject, editOccurrence, newCalendarObject, readEvents, removeOccurrence, wallToUtc } from "../src/calsync/ics.ts";
 
 const wrap = (body: string) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", body.trim(), "END:VCALENDAR", ""].join("\r\n");
 const from = new Date("2026-01-01T00:00:00Z");
@@ -161,3 +161,56 @@ END:VEVENT`);
     expect(readEvents(edited, from, to)[0]).toMatchObject({ title: fields.title, allDay: true, startsAt: new Date("2026-12-25T00:00:00Z"), endsAt: new Date("2026-12-26T00:00:00Z") });
   });
 });
+
+describe("changing one occurrence of a series", () => {
+  const series = wrap(`BEGIN:VEVENT
+UID:s1
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Asia/Tokyo:20261201T100000
+DTEND;TZID=Asia/Tokyo:20261201T110000
+RRULE:FREQ=WEEKLY;COUNT=3
+SUMMARY:定例
+LOCATION:会議室B
+END:VEVENT`);
+  const occ = (ics: string) => readEvents(ics, from, to).map((e) => [e.title, e.startsAt.toISOString()]);
+
+  it("moves and renames one occurrence, leaving the others", () => {
+    const [, second] = readEvents(series, from, to);
+    const edited = editOccurrence(series, second!.recurrenceId!, { title: "定例 (延期)", note: "", startsAt: new Date("2026-12-09T05:00:00Z"), endsAt: new Date("2026-12-09T06:00:00Z"), allDay: false });
+    expect(edited).toMatch(/RECURRENCE-ID;TZID=Asia\/Tokyo:20261208T100000/);
+    expect(edited).toContain("LOCATION:会議室B");
+    expect(occ(edited)).toEqual([
+      ["定例", "2026-12-01T01:00:00.000Z"],
+      ["定例 (延期)", "2026-12-09T05:00:00.000Z"],
+      ["定例", "2026-12-15T01:00:00.000Z"],
+    ]);
+    // editing the same occurrence again changes that override, not a second one
+    const again = editOccurrence(edited, second!.recurrenceId!, { title: "定例 (再延期)", note: "", startsAt: new Date("2026-12-10T05:00:00Z"), endsAt: new Date("2026-12-10T06:00:00Z"), allDay: false });
+    expect(again.match(/RECURRENCE-ID/g)).toHaveLength(1);
+    expect(occ(again)[1]).toEqual(["定例 (再延期)", "2026-12-10T05:00:00.000Z"]);
+  });
+
+  it("deletes one occurrence with EXDATE (and drops its override)", () => {
+    const [, second] = readEvents(series, from, to);
+    const edited = editOccurrence(series, second!.recurrenceId!, { title: "x", note: "", startsAt: new Date("2026-12-09T05:00:00Z"), endsAt: new Date("2026-12-09T06:00:00Z"), allDay: false });
+    const removed = removeOccurrence(edited, second!.recurrenceId!);
+    expect(removed).not.toContain("RECURRENCE-ID");
+    expect(removed).toMatch(/EXDATE;TZID=Asia\/Tokyo:20261208T100000/);
+    expect(occ(removed).map(([t]) => t)).toEqual(["定例", "定例"]);
+  });
+
+  it("works for all-day series", () => {
+    const days = wrap(`BEGIN:VEVENT
+UID:d
+DTSTAMP:20261201T000000Z
+DTSTART;VALUE=DATE:20261201
+RRULE:FREQ=DAILY;COUNT=3
+SUMMARY:当番
+END:VEVENT`);
+    const [, mid] = readEvents(days, from, to);
+    const removed = removeOccurrence(days, mid!.recurrenceId!);
+    expect(removed).toContain("EXDATE;VALUE=DATE:20261202");
+    expect(readEvents(removed, from, to)).toHaveLength(2);
+  });
+});
+

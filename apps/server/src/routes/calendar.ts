@@ -47,8 +47,8 @@ const toJson = (r: Row) => ({
   note: r.note,
   /** "google" / "caldav" when it comes from (or goes to) an external calendar */
   source: r.provider ?? null,
-  /** occurrences of external recurring series cannot be changed here */
-  readOnly: !!r.recurring,
+  /** one occurrence of an external recurring series: changes here affect that occurrence only */
+  series: !!r.recurring,
 });
 /** Linked calendars may show less to people who cannot edit (D6): title only, or just "busy". */
 const masked = (r: Row): Row =>
@@ -68,11 +68,6 @@ export function calendarRoutes(app: FastifyInstance, db: Db, sync: Sync, cal: Ca
     if (edit && (!userId || !atLeast(a!.role, "editor"))) fail(403, "forbidden", "予定を編集する権限がありません");
     return a!;
   }
-
-  const refuseRecurring = async (eventId: string) => {
-    const r = await db.one<{ recurring: boolean }>("SELECT recurring FROM calendar_events WHERE id = $1", [eventId]);
-    if (r?.recurring) fail(409, "recurring", "繰り返しの予定は元のカレンダー (Google / iCloud など) で変更してください");
-  };
 
   app.get("/api/boards/:id/calendars/:calId/events", async (req) => {
     const { id, calId } = parse(params, req.params);
@@ -107,7 +102,6 @@ export function calendarRoutes(app: FastifyInstance, db: Db, sync: Sync, cal: Ca
     const { id, calId, eventId } = parse(params.extend({ eventId: z.string().min(1).max(64) }), req.params);
     const e = parse(eventBody, req.body);
     await access(id, req.user?.id ?? null, true);
-    await refuseRecurring(eventId);
     const [row] = await db.query<Row>(
       `UPDATE calendar_events SET title = $4, starts_at = $5, ends_at = $6, all_day = $7, note = $8, updated_by = $9, updated_at = now(),
               dirty = link_id IS NOT NULL
@@ -123,7 +117,6 @@ export function calendarRoutes(app: FastifyInstance, db: Db, sync: Sync, cal: Ca
   app.delete("/api/boards/:id/calendars/:calId/events/:eventId", async (req) => {
     const { id, calId, eventId } = parse(params.extend({ eventId: z.string().min(1).max(64) }), req.params);
     await access(id, req.user?.id ?? null, true);
-    await refuseRecurring(eventId);
     const r = await db.query<{ link_id: string | null }>(
       `UPDATE calendar_events SET deleted_at = now(), updated_by = $4, dirty = link_id IS NOT NULL
         WHERE id = $1 AND board_id = $2 AND calendar_id = $3 AND deleted_at IS NULL RETURNING link_id`,
