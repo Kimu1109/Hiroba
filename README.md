@@ -4,10 +4,8 @@
 セルフホスト型の共同編集キャンバス兼サイトビルダー。
 
 - 設計書: [docs/DESIGN.md](docs/DESIGN.md)
-- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md)
+- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md)
 - ライセンス: [MIT](LICENSE)
-
-> 現在は M2 です。誰でも書き込める公開ボード、外部カレンダーとの同期、管理画面などは M3 で追加します。
 
 ## できること
 
@@ -20,6 +18,10 @@
 - チャット (部品ごとに別の部屋)、カレンダー (月・週表示、.ics 書き出し)、部品同士をつなぐ矢印
 - ミニマップ、フレームから作る目次、履歴 (自動保存と、過去の状態への復元)
 - **公開ページ**: ボードを `https://<ドメイン>/s/<名前>` で誰でも見られるサイトとして公開。検索エンジンやリンクのプレビューにも内容が出る。スマホでは記事のように縦に並べて表示。管理者はサイトのトップページ (`/`) に設定できる
+- **誰でも書けるボード**: ログインしていない人もゲストとして書き込める公開ボード。書ける場所 (フレーム) やできること (チャット・画像) をボードごとに設定。書き込みの一括取り消し、締め出し、通報で荒らしに対応
+- 埋め込み (YouTube・Vimeo・Google マップ、ほかのページはリンクカード)。URL を貼り付けるだけで置ける
+- 外部カレンダー (Google カレンダー・iCloud・CalDAV) との双方向同期
+- ボードの書き出し・読み込み (.zip)、管理画面 (ユーザー・ボード・通報・設定)、OpenID Connect によるシングルサインオン
 
 ## 自分のサーバーで動かす (Docker Compose)
 
@@ -42,8 +44,21 @@ docker compose up -d
 `https://<HIROBA_DOMAIN>/` を開き、最初のアカウントを作成します (このアカウントが管理者になります)。
 HTTPS の証明書は Caddy が自動で取得・更新します (サーバーのポート 80 と 443 を開けておいてください)。
 
-- 新規登録は既定で閉じています。招待リンクを受け取った人は、そのリンクから登録できます。誰でも登録できるようにするには `.env` で `ALLOW_SIGNUP=true` にします。
+- 新規登録は既定で閉じています。招待リンクを受け取った人は、そのリンクから登録できます。誰でも登録できるようにするには `.env` で `ALLOW_SIGNUP=true` にするか、管理画面 (`/admin` → 設定) で切り替えます。管理画面からユーザーを追加し、パスワード設定リンクを渡すこともできます。
 - 手元で試すだけなら `HIROBA_DOMAIN=localhost` で動きます (ブラウザに証明書の警告が出ます)。
+
+### 任意の設定
+
+`.env` に書いて `docker compose up -d` で反映します。詳しくは `.env.example` のコメントを見てください。
+
+| 設定 | 使うとき |
+|---|---|
+| `OIDC_ISSUER` `OIDC_CLIENT_ID` `OIDC_CLIENT_SECRET` `OIDC_NAME` | 社内のアカウント (Google Workspace、Microsoft Entra ID、Keycloak など) でログインさせる。プロバイダにはリダイレクト URI `https://<ドメイン>/api/auth/oidc/callback` を登録 |
+| `GOOGLE_CLIENT_ID` `GOOGLE_CLIENT_SECRET` | カレンダー部品を Google カレンダーとつなぐ。Google Cloud Console で Calendar API を有効にし、OAuth クライアント (ウェブアプリケーション) にリダイレクト URI `https://<ドメイン>/api/calendar/google/callback` を登録。iCloud・CalDAV は設定不要 (各自が App 用パスワードでつなぐ) |
+| `EMBED_ALLOWED_HOSTS` | YouTube などのほかに、iframe で表示してよいサイト |
+| `NG_WORDS` | ゲストの名前に使わせない言葉 |
+| `APP_SECRET` | IP アドレスのハッシュと、外部カレンダーの認証情報の暗号化に使う鍵。未設定なら自動で作ってデータベースに保存 |
+| `IMPORT_MAX_MB` | 読み込めるボードの .zip の大きさ (既定 200MB) |
 
 ### バックアップと復元
 
@@ -94,7 +109,7 @@ http://localhost:5173 を開きます (API と同期は http://localhost:3000 �
 | `npm test` | 単体・結合テスト。PostgreSQL を使い、テストごとに一時データベースを作って消します (接続先は `TEST_DATABASE_URL`、既定は `postgres://hiroba:hiroba@127.0.0.1:5432/hiroba`。データベース作成権限が必要) |
 | `npm run typecheck` | 型チェック |
 | `npm start` | ビルドしてから、本番と同じ 1 プロセス構成で起動 |
-| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright) |
+| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2・M3 の確認は `node e2e/m2.mjs` / `node e2e/m3.mjs` |
 | `node bench/render-bench.mjs` / `npx tsx bench/sync-bench.ts` | 描画・同期のベンチマーク |
 
 構成:
@@ -102,7 +117,8 @@ http://localhost:5173 を開きます (API と同期は http://localhost:3000 �
 ```
 packages/shared   ボードのデータモデル、スキーマ、書き込みルール、BoardGuard (サーバー側検証)
 apps/server       Fastify (REST API) + Hocuspocus (/sync の WebSocket) + Web アプリの配信、PostgreSQL
-apps/web          React クライアント (キャンバス、ログイン、ボード一覧、共有)
+apps/server/src/calsync   外部カレンダー同期 (Google / CalDAV、iCalendar)
+apps/web          React クライアント (キャンバス、ログイン、ボード一覧、共有、管理画面)
 e2e/  bench/      通し確認とベンチマーク
 ```
 
@@ -113,7 +129,7 @@ e2e/  bench/      通し確認とベンチマーク
 | パン | 空白で Space+ドラッグ / ホイール / 手のひらツール (H) | 1 本指ドラッグ |
 | ズーム | Ctrl+ホイール / `+` `-` / `0`=100% / `1`=全体 / `2`=選択範囲 | ピンチ |
 | 付箋・テキスト・図形・ボタン・フレーム・ペン・画像 | `N` `T` `R` `B` `F` `P` `I` | ツールバー (図形などは「その他」) |
-| 矢印・チャット・カレンダー | `L` (部品から部品へドラッグ) `M` `C` | 「その他」 |
+| 矢印・チャット・カレンダー・埋め込み | `L` (部品から部品へドラッグ) `M` `C` `E` (URL の貼り付けでも可) | 「その他」 |
 | テキスト編集 | ダブルクリック / Enter。`# ` で見出し、`- ` で箇条書き、Ctrl+B で太字 | ダブルタップ |
 | ボタンのジャンプ | 閲覧モードでクリック / 編集中は Ctrl+クリック | 閲覧モードでタップ |
 | 画像 | ドラッグ&ドロップ / 貼り付け / `I` | ツールバーの「画像」 |
