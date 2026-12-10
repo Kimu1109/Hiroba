@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { IconKey, IconLayoutGrid, IconLogout, IconSettings, IconX } from "@tabler/icons-react";
 import { accountApi, api, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
@@ -64,13 +64,19 @@ function PasswordDialog({ onClose }: { onClose(): void }) {
   const [next, setNext] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  // SSO-only accounts have no password yet: they set a first one
+  const [hasPassword, setHasPassword] = useState(true);
+  useEffect(() => {
+    accountApi.passwordState().then((r) => setHasPassword(r.hasPassword), () => {});
+  }, []);
+  const title = hasPassword ? "パスワードを変更" : "パスワードを設定";
   return (
     <div className="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
         className="dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="パスワードを変更"
+        aria-label={title}
         onSubmit={async (e) => {
           e.preventDefault();
           setError("");
@@ -83,7 +89,7 @@ function PasswordDialog({ onClose }: { onClose(): void }) {
         }}
       >
         <div className="row-between">
-          <h2>パスワードを変更</h2>
+          <h2>{title}</h2>
           <button type="button" className="ghost" onClick={onClose} aria-label="閉じる">
             <Ico icon={IconX} />
           </button>
@@ -92,16 +98,20 @@ function PasswordDialog({ onClose }: { onClose(): void }) {
           <p>変更しました。ほかの端末ではログアウトされました。</p>
         ) : (
           <>
-            <label className="field">
-              今のパスワード
-              <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required autoComplete="current-password" />
-            </label>
+            {hasPassword ? (
+              <label className="field">
+                今のパスワード
+                <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required autoComplete="current-password" />
+              </label>
+            ) : (
+              <p className="small muted">シングルサインオンでログインしています。パスワードを設定すると、メールアドレスとパスワードでもログインできます。</p>
+            )}
             <label className="field">
               新しいパスワード (8文字以上)
               <input type="password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} autoComplete="new-password" />
             </label>
             {error && <p className="error">{error}</p>}
-            <button className="primary">変更する</button>
+            <button className="primary">{hasPassword ? "変更する" : "設定する"}</button>
           </>
         )}
       </form>

@@ -46,6 +46,7 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     appSecret: "test-secret",
     ngWords: ["ngword"],
     embedHosts: ["embed.example.org"],
+    oidc: null,
     ...over,
   };
   const t: TestServer = {

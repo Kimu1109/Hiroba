@@ -3,8 +3,13 @@
 {$HIROBA_DOMAIN} {
 	encode zstd gzip
 
-	request_body {
-		# image uploads: MAX_UPLOAD_MB plus room for the form encoding
+	# image uploads: MAX_UPLOAD_MB; board archives ("読み込む"): IMPORT_MAX_MB
+	@import path /api/boards/import
+	@other not path /api/boards/import
+	request_body @import {
+		max_size {$IMPORT_MAX_MB}MB
+	}
+	request_body @other {
 		max_size {$MAX_UPLOAD_MB}MB
 	}
 

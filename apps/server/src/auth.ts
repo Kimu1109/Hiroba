@@ -51,6 +51,20 @@ export class Auth {
     });
   }
 
+  /** An account that signs in elsewhere (OIDC): no password until its owner sets one. */
+  async createExternalUser(email: string, displayName: string): Promise<User> {
+    return this.db.tx(async (q) => {
+      const [{ n }] = (await q.query<{ n: string }>("SELECT count(*)::text AS n FROM users")) as [{ n: string }];
+      const rows = await q.query<UserRow>(
+        `INSERT INTO users (id, email, display_name, password_hash, is_admin) VALUES ($1, $2, $3, '!', $4)
+         ON CONFLICT (email) DO NOTHING RETURNING *`,
+        [newId(), email, displayName, n === "0"],
+      );
+      if (!rows[0]) throw new AuthError("email_taken");
+      return toUser(rows[0]);
+    });
+  }
+
   async userCount(): Promise<number> {
     const r = await this.db.one<{ n: string }>("SELECT count(*)::text AS n FROM users");
     return Number(r?.n ?? 0);
@@ -103,6 +117,12 @@ export class Auth {
 
   async setPassword(userId: string, password: string) {
     await this.db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [userId, await hash(password, ARGON)]);
+  }
+
+  /** false for accounts that only sign in through SSO (or have not used their set-up link yet) */
+  async hasPassword(userId: string): Promise<boolean> {
+    const row = await this.db.one<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = $1", [userId]);
+    return !!row?.password_hash.startsWith("$argon2");
   }
 
   async checkPassword(userId: string, password: string): Promise<boolean> {

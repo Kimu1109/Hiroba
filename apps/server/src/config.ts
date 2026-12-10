@@ -2,6 +2,17 @@
 import { resolve } from "node:path";
 import { parseHostList } from "@hiroba/shared";
 
+export interface OidcConfig {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  /** Shown on the login button: "<name> でログイン" */
+  name: string;
+  scopes: string;
+  /** Create accounts for people the provider lets in (default true). */
+  allowSignup: boolean;
+}
+
 export interface Config {
   port: number;
   host: string;
@@ -27,6 +38,8 @@ export interface Config {
   ngWords: string[];
   /** Extra hosts whose pages the embed widget may show in an iframe (EMBED_ALLOWED_HOSTS). */
   embedHosts: string[];
+  /** Single sign-on with an OpenID Connect provider (D31); null = off. */
+  oidc: OidcConfig | null;
   /** Tests only (never from the environment): let link previews reach loopback / private addresses. */
   previewAllowPrivate?: boolean;
 }
@@ -53,6 +66,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     log: bool(env.LOG, true),
     appSecret: env.APP_SECRET ?? "",
     embedHosts: parseHostList(env.EMBED_ALLOWED_HOSTS),
+    oidc:
+      env.OIDC_ISSUER && env.OIDC_CLIENT_ID
+        ? {
+            issuer: env.OIDC_ISSUER,
+            clientId: env.OIDC_CLIENT_ID,
+            clientSecret: env.OIDC_CLIENT_SECRET ?? "",
+            name: env.OIDC_NAME || "SSO",
+            scopes: env.OIDC_SCOPES || "openid email profile",
+            allowSignup: bool(env.OIDC_ALLOW_SIGNUP, true),
+          }
+        : null,
     ngWords: (env.NG_WORDS ?? "").split(",").map((w) => w.trim().toLowerCase()).filter(Boolean),
   };
 }

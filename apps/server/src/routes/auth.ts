@@ -41,6 +41,7 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
         needsSetup: users === 0,
         assetsUrl: config.assetsUrl,
         embedHosts: config.embedHosts,
+        sso: config.oidc ? { name: config.oidc.name } : null,
         maxUploadMb: config.maxUploadMb,
         // the public board shown at "/" (D13), if the admin set one
         topBoardSlug: await topBoardSlug(),
@@ -90,11 +91,14 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
 
   // ---- passwords ----
 
+  app.get("/api/auth/password", async (req) => ({ hasPassword: await auth.hasPassword(requireUser(req).id) }));
+
   app.post("/api/auth/password", async (req, reply) => {
     const user = requireUser(req);
     const body = parse(z.object({ current: z.string().max(200), next: password }), req.body);
     if (!loginByAccount.take(`pw|${user.id}`)) fail(429, "too_many_attempts");
-    if (!(await auth.checkPassword(user.id, body.current))) fail(400, "bad_password", "今のパスワードが違います");
+    // SSO-only accounts set their first password without one (they are logged in through the provider)
+    if ((await auth.hasPassword(user.id)) && !(await auth.checkPassword(user.id, body.current))) fail(400, "bad_password", "今のパスワードが違います");
     await auth.setPassword(user.id, body.next);
     // other devices are logged out; this one stays logged in
     await auth.endSessions(user.id, req.cookies[SESSION_COOKIE]);

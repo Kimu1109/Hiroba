@@ -14,6 +14,15 @@ services:
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
       ASSETS_URL: ${ASSETS_URL:-}
+      IMPORT_MAX_MB: ${IMPORT_MAX_MB:-200}
+      APP_SECRET: ${APP_SECRET:-}
+      NG_WORDS: ${NG_WORDS:-}
+      EMBED_ALLOWED_HOSTS: ${EMBED_ALLOWED_HOSTS:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_NAME: ${OIDC_NAME:-}
+      OIDC_ALLOW_SIGNUP: ${OIDC_ALLOW_SIGNUP:-true}
       NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768}
     volumes:
       - app-data:/data
@@ -48,6 +57,7 @@ services:
     environment:
       HIROBA_DOMAIN: ${HIROBA_DOMAIN}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      IMPORT_MAX_MB: ${IMPORT_MAX_MB:-200}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

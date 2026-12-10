@@ -2,6 +2,19 @@ import { useState } from "react";
 import { api, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
+import { Ico } from "../icons.tsx";
+import { IconKey } from "@tabler/icons-react";
+
+const SSO_ERRORS: Record<string, string> = {
+  cancelled: "ログインが取り消されました",
+  email_unverified: "同じメールアドレスのアカウントがありますが、ログイン先でメールアドレスが確認されていないため、つなげられませんでした",
+  signup_disabled: "このサーバーにアカウントがありません。管理者に作成してもらってください",
+  disabled: "このアカウントは無効になっています",
+  no_email: "ログイン先からメールアドレスを受け取れませんでした",
+  expired: "時間がたちすぎました。もう一度ログインしてください",
+  state_mismatch: "ログインの途中で情報が合わなくなりました。もう一度ログインしてください",
+  provider_unreachable: "ログイン先に接続できませんでした",
+};
 
 /** Login and signup. `next` is where to go afterwards (e.g. an invite link). */
 export function LoginPage({ mode }: { mode: "login" | "signup" }) {
@@ -19,6 +32,8 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
   const setup = !!config?.needsSetup;
   const signup = mode === "signup" || setup;
   const q = next ? `?next=${encodeURIComponent(next)}` : "";
+  const ssoError = new URLSearchParams(location.search).get("sso_error");
+  const sso = config?.sso;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,17 +83,30 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
             autoComplete={signup ? "new-password" : "current-password"}
           />
         </label>
-        {error && <p className="error" role="alert">{error}</p>}
+        {(error || ssoError) && (
+          <p className="error" role="alert">
+            {error || SSO_ERRORS[ssoError!] || "シングルサインオンに失敗しました。もう一度試してください"}
+          </p>
+        )}
         <button className="primary" disabled={busy}>
           {busy ? "…" : signup ? "作成してはじめる" : "ログイン"}
         </button>
+        {sso && !setup && (
+          <>
+            <div className="or">または</div>
+            <a className="button sso-btn" href={`/api/auth/oidc/start?next=${encodeURIComponent(target)}`}>
+              <Ico icon={IconKey} />
+              {sso.name} でログイン
+            </a>
+          </>
+        )}
         {!setup &&
           (signup ? (
             <a className="small" {...linkProps(`/login${q}`)}>アカウントをお持ちの方はログイン</a>
           ) : canSignup ? (
             <a className="small" {...linkProps(`/signup${q}`)}>アカウントを作成</a>
           ) : (
-            <p className="small muted">アカウントは管理者に作成してもらってください。</p>
+            !sso && <p className="small muted">アカウントは管理者に作成してもらってください。</p>
           ))}
       </form>
     </main>

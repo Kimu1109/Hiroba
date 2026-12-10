@@ -428,3 +428,8 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .export-box { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .export-box p { margin: 0; line-height: 1.6; }
 .export-box .button.primary { gap: 6px; padding: 4px 16px; }
+
+/* ---------- single sign-on (D31) ---------- */
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.sso-btn { min-height: 40px; gap: 8px; font-weight: 600; }

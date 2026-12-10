@@ -29,6 +29,8 @@ export interface ServerConfig {
   assetsUrl: string;
   /** EMBED_ALLOWED_HOSTS: extra hosts the embed widget may frame */
   embedHosts: string[];
+  /** single sign-on (OIDC), if the instance has one */
+  sso: { name: string } | null;
   maxUploadMb: number;
   /** public board shown at "/" (D13) */
   topBoardSlug: string | null;
@@ -274,6 +276,7 @@ export const adminApi = {
 };
 
 export const accountApi = {
+  passwordState: () => call<{ hasPassword: boolean }>("GET", "/api/auth/password"),
   changePassword: (current: string, next: string) => call("POST", "/api/auth/password", { current, next }),
   resetInfo: (token: string) => call<{ email: string }>("GET", `/api/auth/reset/${enc(token)}`),
   reset: (token: string, password: string) => call("POST", `/api/auth/reset/${enc(token)}`, { password }),
