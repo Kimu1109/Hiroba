@@ -147,6 +147,22 @@ await O.locator(".embed-card").filter({ hasText: "example.com" }).waitFor();
 await shot(O, "m3-5-embed");
 ok("an ordinary link is shown as a link card from the server's preview");
 
+// ---- export, then import as a new board ----
+await O.getByRole("button", { name: "管理" }).click();
+await O.getByRole("tab", { name: "書き出し" }).click();
+const [download] = await Promise.all([O.waitForEvent("download"), O.getByRole("link", { name: ".zip で書き出す" }).click()]);
+const zipPath = await download.path();
+await O.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
+ok("the owner exported the board as a zip");
+
+await O.goto(`${URL}/boards`);
+await O.getByLabel("ボードを読み込む").setInputFiles(zipPath);
+await O.waitForURL(/\/b\/(?!${board.id})/);
+await O.waitForSelector(".status-synced");
+await O.locator('.embed-frame iframe[src*="youtube-nocookie.com/embed/dQw4w9WgXcQ"]').waitFor();
+await O.locator(".frame-title", { hasText: "ゲストのエリア" }).waitFor();
+ok("importing the zip created a new board with the same content");
+
 // ---- admin screen (the owner is the first user, so an admin) ----
 await O.goto(`${URL}/admin`);
 await O.locator(".stats dt").getByText("ボード", { exact: true }).waitFor();

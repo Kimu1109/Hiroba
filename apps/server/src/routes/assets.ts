@@ -28,9 +28,25 @@ const MAX_PIXELS = 50_000_000; // decompression-bomb guard
 sharp.concurrency(1); // small VPS: one libvips thread per job
 let queue: Promise<unknown> = Promise.resolve(); // and one job at a time
 
+export const assetDir = (config: Config, hash: string) => join(config.dataDir, "assets", hash.slice(0, 2), hash);
+
+/** Store an image (if new) and return its content hash and size. Throws 415 for anything that is not a supported image. */
+export async function ingestImage(db: Db, config: Config, buf: Buffer, userId: string | null) {
+  const hash = sha256(buf);
+  const existing = await db.one<{ width: number; height: number }>("SELECT width, height FROM assets WHERE hash = $1", [hash]);
+  if (existing) return { hash, ...existing };
+  const job = queue.then(() => processImage(buf, assetDir(config, hash)));
+  queue = job.catch(() => {});
+  const r = await job;
+  await db.query(
+    `INSERT INTO assets (hash, mime, size, width, height, uploaded_by) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (hash) DO NOTHING`,
+    [hash, r.mime, buf.length, r.width, r.height, userId],
+  );
+  return { hash, width: r.width, height: r.height };
+}
+
 export function assetRoutes(app: FastifyInstance, db: Db, config: Config) {
-  const root = join(config.dataDir, "assets");
-  const dirOf = (hash: string) => join(root, hash.slice(0, 2), hash);
+  const dirOf = (hash: string) => assetDir(config, hash);
 
   app.post("/api/assets", async (req) => {
     if (!req.user && !req.guest) fail(401, "login_required");
@@ -45,21 +61,7 @@ export function assetRoutes(app: FastifyInstance, db: Db, config: Config) {
     if (!file) fail(400, "no_file");
     const buf = await file!.toBuffer().catch(() => fail(413, "too_large", `画像は ${config.maxUploadMb}MB までです`));
 
-    const hash = sha256(buf);
-    const existing = await db.one<{ width: number; height: number }>("SELECT width, height FROM assets WHERE hash = $1", [hash]);
-    let width: number, height: number;
-    if (existing) {
-      ({ width, height } = existing);
-    } else {
-      const job = queue.then(() => processImage(buf, dirOf(hash)));
-      queue = job.catch(() => {});
-      const r = await job;
-      ({ width, height } = r);
-      await db.query(
-        `INSERT INTO assets (hash, mime, size, width, height, uploaded_by) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (hash) DO NOTHING`,
-        [hash, r.mime, buf.length, width, height, user?.id ?? null],
-      );
-    }
+    const { hash, width, height } = await ingestImage(db, config, buf, user?.id ?? null);
     await db.query("INSERT INTO board_assets (board_id, hash) VALUES ($1, $2) ON CONFLICT DO NOTHING", [board, hash]);
     return { asset: { hash, width, height, src: `/assets/${hash}` } };
   });

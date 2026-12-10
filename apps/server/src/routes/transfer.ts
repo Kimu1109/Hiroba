@@ -1,0 +1,273 @@
+/**
+ * Board export / import (D30): one zip per board.
+ *
+ *   manifest.json   { format: "hiroba-board", version: 1, title, guestPolicy, exportedAt }
+ *   board.yjs       the Yjs document (widgets, rich text, meta)
+ *   chat.json       chat messages: [{ room, author, body, at }]
+ *   calendar.json   calendar events: [{ calendar, title, start, end, allDay, note }]
+ *   images/<hash>.<ext>  every image the board shows (re-encoded originals)
+ *
+ * Import always creates a new private board owned by the importer. Everything
+ * is checked as if typed in by hand: each widget must pass the shared schema
+ * (bad ones are skipped and counted), images go through the normal upload
+ * pipeline (and get new hashes, so image widgets are re-pointed), chat keeps
+ * the author names but no accounts, external calendar links are dropped.
+ */
+import type { FastifyInstance } from "fastify";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import * as Y from "yjs";
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { z } from "zod";
+import { checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
+import { cloneWidgetMap } from "@hiroba/shared";
+import type { Config } from "../config.ts";
+import type { Db } from "../db.ts";
+import type { Sync } from "../sync.ts";
+import { boardAccess, type BoardRow } from "../access.ts";
+import { fail, parse, requireUser } from "../http.ts";
+import { newId } from "../ids.ts";
+import { assetDir, ingestImage } from "./assets.ts";
+
+const FORMAT = "hiroba-board";
+const VERSION = 1;
+const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif" };
+const ASSET_SRC = /^\/assets\/([0-9a-f]{64})$/;
+
+const manifestSchema = z.object({
+  format: z.literal(FORMAT),
+  version: z.number().int().min(1).max(VERSION),
+  title: z.string().trim().min(1).max(200),
+  guestPolicy: z.record(z.string(), z.unknown()).nullable().optional(),
+});
+const chatSchema = z
+  .array(z.object({ room: z.string().min(1).max(64), author: z.string().trim().min(1).max(60), body: z.string().min(1).max(2000), at: z.string().datetime({ offset: true }) }))
+  .max(200_000);
+const calendarSchema = z
+  .array(
+    z.object({
+      calendar: z.string().min(1).max(64),
+      title: z.string().trim().min(1).max(200),
+      start: z.string().datetime({ offset: true }),
+      end: z.string().datetime({ offset: true }),
+      allDay: z.boolean(),
+      note: z.string().max(2000),
+    }),
+  )
+  .max(100_000);
+
+export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Config) {
+  // ---- export (owner only: it contains every chat message) ----
+  app.get("/api/boards/:id/export", async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
+    const a = await boardAccess(db, id, user.id);
+    if (!a || a.board.deleted_at) fail(404, "not_found");
+    if (a!.role !== "owner" && !user.isAdmin) fail(403, "forbidden", "書き出せるのはオーナーだけです");
+    const board = a!.board as BoardRow;
+
+    const state = await sync.currentState(id);
+    const doc = docFromState(state);
+    const hashes = new Set<string>();
+    getWidgetsMap(doc).forEach((m) => {
+      if (m instanceof Y.Map && m.get("type") === "image") {
+        const src = (m.get("props") as { src?: string } | undefined)?.src ?? "";
+        const h = ASSET_SRC.exec(src)?.[1];
+        if (h) hashes.add(h);
+      }
+    });
+
+    const files: Zippable = {};
+    files["manifest.json"] = strToU8(
+      JSON.stringify({ format: FORMAT, version: VERSION, title: board.title, guestPolicy: board.guest_policy ?? null, exportedAt: new Date().toISOString(), app: "Hiroba" }, null, 2),
+    );
+    files["board.yjs"] = [state, { level: 6 }];
+
+    const chat = await db.query<{ room_id: string; author_name: string; body: string; created_at: Date }>(
+      "SELECT room_id, author_name, body, created_at FROM chat_messages WHERE board_id = $1 AND deleted_at IS NULL ORDER BY created_at",
+      [id],
+    );
+    files["chat.json"] = strToU8(JSON.stringify(chat.map((c) => ({ room: c.room_id, author: c.author_name, body: c.body, at: c.created_at.toISOString() }))));
+    const events = await db.query<{ calendar_id: string; title: string; starts_at: Date; ends_at: Date; all_day: boolean; note: string }>(
+      "SELECT calendar_id, title, starts_at, ends_at, all_day, note FROM calendar_events WHERE board_id = $1 AND deleted_at IS NULL ORDER BY starts_at",
+      [id],
+    );
+    files["calendar.json"] = strToU8(
+      JSON.stringify(events.map((e) => ({ calendar: e.calendar_id, title: e.title, start: e.starts_at.toISOString(), end: e.ends_at.toISOString(), allDay: e.all_day, note: e.note }))),
+    );
+
+    if (hashes.size) {
+      const rows = await db.query<{ hash: string; mime: string }>("SELECT hash, mime FROM assets WHERE hash = ANY($1)", [[...hashes]]);
+      for (const r of rows) {
+        const buf = await readFile(join(assetDir(config, r.hash), "orig")).catch(() => null);
+        if (buf) files[`images/${r.hash}.${EXT[r.mime] ?? "bin"}`] = [buf, { level: 0 }]; // already compressed
+      }
+    }
+
+    const zip = zipSync(files);
+    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "board"}.hiroba.zip`;
+    return reply
+      .header("Content-Type", "application/zip")
+      .header("Content-Disposition", `attachment; filename="board.hiroba.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .send(Buffer.from(zip));
+  });
+
+  // ---- import ----
+  app.post("/api/boards/import", async (req) => {
+    const user = requireUser(req);
+    const maxBytes = config.maxImportMb * 1024 * 1024;
+    const file = await req.file({ limits: { fileSize: maxBytes } });
+    if (!file) fail(400, "no_file");
+    const buf = await file!.toBuffer().catch(() => fail(413, "too_large", `読み込めるファイルは ${config.maxImportMb}MB までです`));
+
+    // unpack only the names we know, refusing oversized entries before inflating them
+    const caps = (name: string): number | null => {
+      if (name === "manifest.json") return 64 * 1024;
+      if (name === "board.yjs") return 64 * 1024 * 1024;
+      if (name === "chat.json" || name === "calendar.json") return 64 * 1024 * 1024;
+      if (/^images\/[0-9a-f]{64}\.(png|jpg|jpeg|gif|webp|avif|bin)$/.test(name)) return config.maxUploadMb * 1024 * 1024;
+      return null;
+    };
+    let total = 0;
+    let entries: Record<string, Uint8Array>;
+    try {
+      entries = unzipSync(new Uint8Array(buf), {
+        filter: (f) => {
+          const cap = caps(f.name);
+          if (cap === null) return false;
+          if (f.originalSize > cap) throw new Error(`${f.name} is too large`);
+          total += f.originalSize;
+          if (total > 512 * 1024 * 1024) throw new Error("archive too large");
+          return true;
+        },
+      });
+    } catch {
+      return fail(400, "bad_archive", "Hiroba の書き出しファイル (.zip) ではないか、壊れています");
+    }
+    for (const [name, data] of Object.entries(entries)) if (data.length > caps(name)!) fail(400, "bad_archive", "ファイルが大きすぎます");
+    if (!entries["manifest.json"] || !entries["board.yjs"]) fail(400, "bad_archive", "Hiroba の書き出しファイル (.zip) ではありません");
+
+    const json = (name: string) => {
+      try {
+        return entries[name] ? JSON.parse(strFromU8(entries[name]!)) : undefined;
+      } catch {
+        return fail(400, "bad_archive", `${name} が壊れています`);
+      }
+    };
+    const mres = manifestSchema.safeParse(json("manifest.json"));
+    if (!mres.success) fail(400, "bad_archive", "Hiroba の書き出しファイルではないか、新しすぎる形式です");
+    const manifest = mres.data!;
+    const chat = parse(chatSchema, json("chat.json") ?? []);
+    const calendar = parse(calendarSchema, json("calendar.json") ?? []);
+
+    // the document: rebuild it widget by widget from what passes the schema
+    let source: Y.Doc;
+    try {
+      source = docFromState(entries["board.yjs"]!);
+    } catch {
+      return fail(400, "bad_archive", "board.yjs が壊れています");
+    }
+    const sw = getWidgetsMap(source);
+    if (sw.size > LIMITS.maxWidgetsPerBoard) fail(400, "too_many_widgets", `ウィジェットは ${LIMITS.maxWidgetsPerBoard} 個までです`);
+
+    // images first: they get new hashes here
+    const remap = new Map<string, string>();
+    let imagesSkipped = 0;
+    for (const [name, data] of Object.entries(entries)) {
+      const m = /^images\/([0-9a-f]{64})\./.exec(name);
+      if (!m) continue;
+      try {
+        const r = await ingestImage(db, config, Buffer.from(data), user.id);
+        remap.set(m[1]!, r.hash);
+      } catch {
+        imagesSkipped++;
+      }
+    }
+
+    const target = new Y.Doc();
+    const tw = getWidgetsMap(target);
+    const tm = getMetaMap(target);
+    let skipped = 0;
+    const hashes = new Set<string>();
+    const kept = new Set<string>();
+    target.transact(() => {
+      sw.forEach((m, wid) => {
+        if (!(m instanceof Y.Map)) return void skipped++;
+        let w;
+        try {
+          w = widgetToJSON(wid, m);
+        } catch {
+          return void skipped++;
+        }
+        if (w.type === "image") {
+          const old = ASSET_SRC.exec(String(w.props.src ?? ""))?.[1];
+          const now = old && (remap.get(old) ?? old);
+          if (now) {
+            w = { ...w, props: { ...w.props, src: `/assets/${now}` } };
+            hashes.add(now);
+          }
+        }
+        if (checkWidgetSchema(w)) return void skipped++;
+        let copy: Y.Map<unknown>;
+        try {
+          copy = cloneWidgetMap(m);
+        } catch {
+          return void skipped++;
+        }
+        if (w.type === "image") copy.set("props", w.props);
+        tw.set(wid, copy);
+        kept.add(wid);
+      });
+      getMetaMap(source).forEach((v, k) => {
+        if (!(v instanceof Y.AbstractType) && k.length <= 64) tm.set(k, structuredClone(v));
+      });
+    });
+    const state = Y.encodeStateAsUpdate(target);
+
+    // guest policy: known keys with the right types only (the board starts private anyway)
+    const gp = manifest.guestPolicy ?? {};
+    const guestPolicy: Partial<GuestPolicy> = {};
+    for (const [k, v] of Object.entries(DEFAULT_GUEST_POLICY) as [keyof GuestPolicy, unknown][]) {
+      if (typeof v === "boolean" && typeof gp[k] === "boolean") (guestPolicy as Record<string, unknown>)[k] = gp[k];
+    }
+    if (Array.isArray(gp.editableFrameIds)) guestPolicy.editableFrameIds = gp.editableFrameIds.filter((f): f is string => typeof f === "string" && kept.has(f)).slice(0, 100);
+
+    const boardId = newId();
+    const title = manifest.title.slice(0, 200);
+    await db.tx(async (q) => {
+      await q.query("INSERT INTO boards (id, owner_id, title, guest_policy) VALUES ($1, $2, $3, $4)", [boardId, user.id, title, Object.keys(guestPolicy).length ? guestPolicy : null]);
+      await q.query("INSERT INTO board_docs (board_id, state, updated_at) VALUES ($1, $2, now())", [boardId, Buffer.from(state)]);
+      const existing = hashes.size ? await q.query<{ hash: string }>("SELECT hash FROM assets WHERE hash = ANY($1)", [[...hashes]]) : [];
+      for (const { hash } of existing) await q.query("INSERT INTO board_assets (board_id, hash) VALUES ($1, $2) ON CONFLICT DO NOTHING", [boardId, hash]);
+      // chat and calendar rows only for widgets that made it in
+      const msgs = chat.filter((c) => kept.has(c.room));
+      for (let i = 0; i < msgs.length; i += 500) {
+        const part = msgs.slice(i, i + 500);
+        await q.query(
+          `INSERT INTO chat_messages (id, board_id, room_id, author_name, body, created_at)
+           SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[])`,
+          [part.map(() => newId()), part.map(() => boardId), part.map((c) => c.room), part.map((c) => c.author), part.map((c) => c.body), part.map((c) => c.at)],
+        );
+      }
+      const evs = calendar.filter((e) => kept.has(e.calendar) && new Date(e.end) >= new Date(e.start));
+      for (let i = 0; i < evs.length; i += 500) {
+        const part = evs.slice(i, i + 500);
+        await q.query(
+          `INSERT INTO calendar_events (id, board_id, calendar_id, title, starts_at, ends_at, all_day, note, created_by, updated_by)
+           SELECT *, $9, $9 FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::timestamptz[], $7::boolean[], $8::text[])`,
+          [part.map(() => newId()), part.map(() => boardId), part.map((e) => e.calendar), part.map((e) => e.title), part.map((e) => e.start), part.map((e) => e.end), part.map((e) => e.allDay), part.map((e) => e.note), user.id],
+        );
+      }
+    });
+    const [b] = await db.query<BoardRow>("SELECT * FROM boards WHERE id = $1", [boardId]);
+    return {
+      board: { id: b!.id, title: b!.title },
+      widgets: kept.size,
+      skipped,
+      images: remap.size,
+      imagesSkipped,
+      chat: chat.filter((c) => kept.has(c.room)).length,
+      events: calendar.filter((e) => kept.has(e.calendar)).length,
+    };
+  });
+}

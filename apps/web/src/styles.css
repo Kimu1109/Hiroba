@@ -420,3 +420,11 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .embed-label { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 360px; font-weight: 600; }
 .embed-label input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .embed-empty .small { font-size: 12px; max-width: 360px; }
+
+/* ---------- board export / import (D30) ---------- */
+.page-actions { display: flex; gap: 8px; align-items: center; }
+.import-btn { min-height: 40px; cursor: pointer; gap: 6px; }
+.import-btn:has(input:disabled) { opacity: .6; cursor: progress; }
+.export-box { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.export-box p { margin: 0; line-height: 1.6; }
+.export-box .button.primary { gap: 6px; padding: 4px 16px; }

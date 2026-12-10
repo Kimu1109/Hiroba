@@ -14,6 +14,8 @@ export interface Config {
   webDist: string;
   allowSignup: boolean;
   maxUploadMb: number;
+  /** Largest board archive accepted by import (IMPORT_MAX_MB). */
+  maxImportMb: number;
   /** Optional separate origin for images (D12), e.g. https://assets.example.com */
   assetsUrl: string;
   /** Send cookies with the Secure flag (on whenever PUBLIC_URL is https). */
@@ -45,6 +47,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDist: env.WEB_DIST ? resolve(env.WEB_DIST) : "",
     allowSignup: bool(env.ALLOW_SIGNUP, false),
     maxUploadMb: Number(env.MAX_UPLOAD_MB ?? 20),
+    maxImportMb: Number(env.IMPORT_MAX_MB ?? 200),
     assetsUrl: (env.ASSETS_URL ?? "").replace(/\/$/, ""),
     secureCookies: bool(env.SECURE_COOKIES, publicUrl.startsWith("https://")),
     log: bool(env.LOG, true),

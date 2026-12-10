@@ -87,6 +87,15 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
+  importBoard: (file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ board: { id: string; title: string }; widgets: number; skipped: number; images: number; imagesSkipped: number; chat: number; events: number }>(
+      "POST",
+      "/api/boards/import",
+      f,
+    );
+  },
   me: () => call<{ user: User | null; config: ServerConfig }>("GET", "/api/me"),
   signup: (b: { email: string; password: string; displayName: string; invite?: string }) => call<{ user: User }>("POST", "/api/auth/signup", b),
   login: (b: { email: string; password: string }) => call<{ user: User }>("POST", "/api/auth/login", b),

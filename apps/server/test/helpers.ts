@@ -39,6 +39,7 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     webDist: "",
     allowSignup: true,
     maxUploadMb: 5,
+    maxImportMb: 20,
     assetsUrl: "",
     secureCookies: false,
     log: false,

@@ -1,6 +1,6 @@
 /** Board moderation for the owner (and instance admins): recent writers, reports, bans. */
 import { useCallback, useEffect, useState } from "react";
-import { IconArrowBackUp, IconBan, IconCheck, IconEye, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconBan, IconCheck, IconDownload, IconEye, IconX } from "@tabler/icons-react";
 import { errorMessage, moderationApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
 import { Ico } from "../icons.tsx";
 
@@ -10,7 +10,7 @@ const ago = (iso: string) => {
 };
 
 export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Board; onClose(): void; onJump(widgetId: string): void; onDone(msg: string): void }) {
-  const [tab, setTab] = useState<"activity" | "reports" | "bans">("activity");
+  const [tab, setTab] = useState<"activity" | "reports" | "bans" | "data">("activity");
   const [actors, setActors] = useState<Actor[] | null>(null);
   const [reports, setReports] = useState<Report[] | null>(null);
   const [bans, setBans] = useState<Ban[] | null>(null);
@@ -79,6 +79,9 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
           </button>
           <button role="tab" aria-selected={tab === "bans"} className={tab === "bans" ? "on" : ""} onClick={() => setTab("bans")}>
             締め出し中{bans?.length ? ` (${bans.length})` : ""}
+          </button>
+          <button role="tab" aria-selected={tab === "data"} className={tab === "data" ? "on" : ""} onClick={() => setTab("data")}>
+            書き出し
           </button>
         </div>
         {error && <p className="error">{error}</p>}
@@ -183,6 +186,19 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
               ))}
             </ul>
           ))}
+        {tab === "data" && (
+          <div className="export-box">
+            <p>
+              ボードの中身 (ウィジェット・チャット・カレンダーの予定・画像) を 1 つの .zip にまとめて保存します。
+              ボード一覧の「読み込む」から、このサーバーや別の Hiroba に新しいボードとして取り込めます。
+            </p>
+            <a className="button primary" href={`/api/boards/${board.id}/export`} download>
+              <Ico icon={IconDownload} />
+              .zip で書き出す
+            </a>
+            <p className="small muted">共有の設定・メンバー・締め出し・履歴は含まれません。チャットの発言者は名前だけが残ります。</p>
+          </div>
+        )}
         <p className="small muted">取り消しや締め出しの前の状態は「履歴」に残ります。</p>
       </div>
     </div>
