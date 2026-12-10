@@ -11,7 +11,7 @@
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
 
-export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar"] as const;
+export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 
 export type Role = "owner" | "editor" | "viewer" | "guest";

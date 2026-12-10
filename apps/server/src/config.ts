@@ -1,5 +1,6 @@
 /** Server configuration from environment variables (see .env.example). */
 import { resolve } from "node:path";
+import { parseHostList } from "@hiroba/shared";
 
 export interface Config {
   port: number;
@@ -22,6 +23,10 @@ export interface Config {
   appSecret: string;
   /** Words refused in guest display names (NG_WORDS, comma separated). */
   ngWords: string[];
+  /** Extra hosts whose pages the embed widget may show in an iframe (EMBED_ALLOWED_HOSTS). */
+  embedHosts: string[];
+  /** Tests only (never from the environment): let link previews reach loopback / private addresses. */
+  previewAllowPrivate?: boolean;
 }
 
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));
@@ -44,6 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secureCookies: bool(env.SECURE_COOKIES, publicUrl.startsWith("https://")),
     log: bool(env.LOG, true),
     appSecret: env.APP_SECRET ?? "",
+    embedHosts: parseHostList(env.EMBED_ALLOWED_HOSTS),
     ngWords: (env.NG_WORDS ?? "").split(",").map((w) => w.trim().toLowerCase()).filter(Boolean),
   };
 }

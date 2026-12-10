@@ -40,6 +40,7 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
         allowSignup: (await allowSignup()) || users === 0,
         needsSetup: users === 0,
         assetsUrl: config.assetsUrl,
+        embedHosts: config.embedHosts,
         maxUploadMb: config.maxUploadMb,
         // the public board shown at "/" (D13), if the admin set one
         topBoardSlug: await topBoardSlug(),

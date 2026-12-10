@@ -30,6 +30,8 @@ import { historyRoutes } from "./routes/history.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { calendarRoutes } from "./routes/calendar.ts";
 import { publicRoutes } from "./routes/public.ts";
+import { embedRoutes } from "./routes/embed.ts";
+import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
 
 export interface HirobaServer {
   app: FastifyInstance;
@@ -81,6 +83,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     "default-src 'self'",
     `img-src 'self' data: blob: https:${config.assetsUrl ? ` ${config.assetsUrl}` : ""}`,
     "connect-src 'self' ws: wss:",
+    `frame-src 'self' ${[...BUILTIN_FRAME_ORIGINS, ...config.embedHosts.flatMap((h) => [`https://${h}`, `https://*.${h}`])].join(" ")}`,
     "style-src 'self' 'unsafe-inline'",
     "script-src 'self'",
     "frame-ancestors 'none'",
@@ -90,7 +93,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   app.addHook("onSend", async (req, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "same-origin");
-    if (!req.url.startsWith("/assets/")) reply.header("Content-Security-Policy", csp);
+    if (!req.url.startsWith("/assets/") && !req.url.startsWith("/og/")) reply.header("Content-Security-Policy", csp);
     if (req.url.startsWith("/api/")) reply.header("Cache-Control", "no-store");
   });
 
@@ -132,6 +135,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   historyRoutes(app, db, sync);
   chatRoutes(app, db, sync, secrets);
   calendarRoutes(app, db, sync);
+  embedRoutes(app, db, config);
 
   // ---- web app ----
   const dist = config.webDist && existsSync(join(config.webDist, "index.html")) ? config.webDist : "";

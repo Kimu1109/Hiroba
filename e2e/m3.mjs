@@ -128,6 +128,25 @@ await G.getByText("参加できません").waitFor({ timeout: 8000 });
 ok("the owner banned the guest; their page now says they cannot join");
 await shot(G, "m3-4-banned");
 
+// ---- embed widget ----
+await O.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
+await O.evaluate(() => {
+  const dt = new DataTransfer();
+  dt.setData("text/plain", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42");
+  window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
+});
+await O.locator('.embed-frame iframe[src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42"]').waitFor();
+ok("a pasted YouTube link became an embedded player");
+
+await O.keyboard.press("Escape");
+await O.keyboard.press("e");
+await O.mouse.click(700, 780);
+await O.getByLabel("埋め込む URL").fill("https://example.com/some/page");
+await O.getByLabel("埋め込む URL").press("Enter");
+await O.locator(".embed-card").filter({ hasText: "example.com" }).waitFor();
+await shot(O, "m3-5-embed");
+ok("an ordinary link is shown as a link card from the server's preview");
+
 // ---- admin screen (the owner is the first user, so an admin) ----
 await O.goto(`${URL}/admin`);
 await O.locator(".stats dt").getByText("ボード", { exact: true }).waitFor();
@@ -136,7 +155,7 @@ await O.getByLabel("新しいユーザーのメールアドレス").fill(`staff-
 await O.getByLabel("新しいユーザーの表示名").fill("スタッフ");
 await O.getByRole("button", { name: "ユーザーを追加" }).click();
 const setupUrl = await O.locator(".fresh-invite input").inputValue();
-await shot(O, "m3-5-admin");
+await shot(O, "m3-6-admin");
 ok("the admin added a user and got a set-up link");
 
 const staff = await context("staff");

@@ -9,6 +9,7 @@ import type { WidgetData } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
+import { EmbedWidget } from "./components/EmbedWidget.tsx";
 import { Ico } from "./icons.tsx";
 import { IconArrowRight, IconExternalLink, IconLock } from "@tabler/icons-react";
 
@@ -32,7 +33,7 @@ export const WidgetView = memo(function WidgetView({ w, selected, editing, onTex
   const cls = `w w-${w.type}${selected ? " sel" : ""}${w.locked ? " locked" : ""}`;
   return (
     <div className={cls} style={style} data-wid={w.id}>
-      <Body w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} imageScale={w.type === "image" ? imageScale : 1} assetsUrl={assetsUrl} />
+      <Body w={w} selected={selected} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} imageScale={w.type === "image" ? imageScale : 1} assetsUrl={assetsUrl} />
       {w.locked && (
         <span className="lock-badge">
           <Ico icon={IconLock} size={14} label="ロック中" />
@@ -55,7 +56,7 @@ function sameProps(a: WidgetViewProps, b: WidgetViewProps) {
   );
 }
 
-function Body({ w, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: Omit<WidgetViewProps, "selected">) {
+function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: WidgetViewProps) {
   const fill = (w.style.fill as string) ?? undefined;
   switch (w.type) {
     case "sticky":
@@ -106,6 +107,8 @@ function Body({ w, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: Om
       return <ChatWidget w={w} />;
     case "calendar":
       return <CalendarWidget w={w} />;
+    case "embed":
+      return <EmbedWidget w={w} selected={selected} />;
     case "connector":
       return null; // drawn by the connector layer (connectors.tsx)
     default:
@@ -229,6 +232,8 @@ export function lodColor(w: WidgetData): string {
       return "#c7d2fe";
     case "calendar":
       return "#bae6fd";
+    case "embed":
+      return "#e2e8f0";
     default:
       return (w.style.fill as string) ?? "#fde68a";
   }

@@ -9,6 +9,8 @@ export interface BoardContextValue {
   user: User | null;
   guest: Guest | null;
   guestPolicy: GuestPolicy;
+  /** this visitor may change widgets (members with edit rights, or guests the policy allows) */
+  canEdit: boolean;
   /** false for the local /bench board (no server) */
   online: boolean;
   onEvent(fn: (e: ServerEvent) => void): () => void;

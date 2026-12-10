@@ -269,4 +269,20 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE board_changes ADD COLUMN reverted_at timestamptz;
     `,
   },
+  {
+    id: "0005_link_previews",
+    sql: `
+      -- embed widget link cards (D29); id = sha256(url), thumbnail in DATA_DIR/previews/<id>.webp
+      CREATE TABLE link_previews (
+        id text PRIMARY KEY,
+        url text NOT NULL,
+        ok boolean NOT NULL,
+        title text NOT NULL DEFAULT '',
+        description text NOT NULL DEFAULT '',
+        site_name text NOT NULL DEFAULT '',
+        has_image boolean NOT NULL DEFAULT false,
+        fetched_at timestamptz NOT NULL DEFAULT now()
+      );
+    `,
+  },
 ];

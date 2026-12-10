@@ -20,6 +20,7 @@ import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
 import { StoreContext } from "./richtext.tsx";
 import { ConnectorLayer, connectorBox, connectorPoints, type Pt } from "./connectors.tsx";
 import type { ConnectorEnd } from "@hiroba/shared";
+import { isHttpUrl } from "@hiroba/shared";
 
 export type Tool = "select" | "hand" | "pen" | WidgetType;
 
@@ -64,6 +65,7 @@ const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
   sticky: { w: 160, h: 160, style: { fill: "#fde68a" }, text: "" },
   chat: { w: 340, h: 420, props: { title: "チャット" } },
   calendar: { w: 580, h: 480, props: { title: "カレンダー", view: "month" } },
+  embed: { w: 480, h: 310, props: { url: "", mode: "card" } },
   text: { w: 280, h: 120, style: { fontSize: 18 }, rich: "" },
   shape: { w: 160, h: 110, style: { fill: "#bfdbfe", stroke: "#334155" }, props: { shape: "rect" }, text: "" },
   frame: { w: 800, h: 500, props: { title: "新しいフレーム", showInToc: true }, style: {} },
@@ -652,7 +654,18 @@ export function BoardCanvas(p: Props) {
     const onPaste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement).closest?.("input, textarea, [contenteditable]")) return;
       const files = images(e.clipboardData?.files);
-      if (!files.length || !pr.current.onFiles) return;
+      if (!files.length) {
+        // a pasted link becomes an embed widget (an iframe for YouTube etc., otherwise a link card)
+        const text = e.clipboardData?.getData("text/plain").trim() ?? "";
+        if (!pr.current.canEdit || pr.current.viewMode || !isHttpUrl(text) || /\s/.test(text) || text.length > 2048) return;
+        e.preventDefault();
+        const d = CREATE_DEFAULTS.embed!;
+        const c = camera.center();
+        const id = pr.current.store.create({ ...d, type: "embed", x: Math.round(c.x - d.w! / 2), y: Math.round(c.y - d.h! / 2), props: { url: text, mode: "frame" } } as WidgetData);
+        pr.current.setSelection(new Set([id]));
+        return;
+      }
+      if (!pr.current.onFiles) return;
       e.preventDefault();
       pr.current.onFiles(files, camera.center());
     };
@@ -735,7 +748,7 @@ export function BoardCanvas(p: Props) {
         }
       }
       if (mod || e.altKey) return;
-      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector" };
+      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector", e: "embed" };
       const tool = tools[e.key.toLowerCase()];
       if (tool) P.setTool(tool);
     };

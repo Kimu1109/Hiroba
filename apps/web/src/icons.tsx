@@ -7,6 +7,7 @@ import type { Icon as TablerIcon, IconProps } from "@tabler/icons-react";
 import {
   IconArrowUpRight,
   IconCalendar,
+  IconWorldWww,
   IconClick,
   IconFrame,
   IconHandStop,
@@ -44,4 +45,5 @@ export const TOOL_ICONS = {
   connector: IconArrowUpRight,
   chat: IconMessageCircle,
   calendar: IconCalendar,
+  embed: IconWorldWww,
 } satisfies Record<string, IconType>;

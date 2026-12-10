@@ -27,6 +27,8 @@ export interface ServerConfig {
   allowSignup: boolean;
   needsSetup: boolean;
   assetsUrl: string;
+  /** EMBED_ALLOWED_HOSTS: extra hosts the embed widget may frame */
+  embedHosts: string[];
   maxUploadMb: number;
   /** public board shown at "/" (D13) */
   topBoardSlug: string | null;
@@ -266,6 +268,19 @@ export const accountApi = {
   changePassword: (current: string, next: string) => call("POST", "/api/auth/password", { current, next }),
   resetInfo: (token: string) => call<{ email: string }>("GET", `/api/auth/reset/${enc(token)}`),
   reset: (token: string, password: string) => call("POST", `/api/auth/reset/${enc(token)}`, { password }),
+};
+
+export interface LinkPreview {
+  url: string;
+  ok: boolean;
+  title: string;
+  description: string;
+  siteName: string;
+  image: string | null;
+}
+
+export const embedApi = {
+  preview: (url: string) => call<LinkPreview>("GET", `/api/og?url=${encodeURIComponent(url)}`),
 };
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

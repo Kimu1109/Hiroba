@@ -53,6 +53,7 @@ function textOf(id: string, m: Y.Map<unknown>, w: WidgetData): string {
   if (w.type === "button") return String(w.props.label ?? "");
   if (w.type === "image") return String(w.props.alt ?? "");
   if (w.type === "chat" || w.type === "calendar") return String(w.props.title ?? "");
+  if (w.type === "embed") return String(w.props.url ?? "");
   void id;
   return "";
 }

@@ -4,7 +4,7 @@
  * again on every write (BoardGuard), the UI only avoids offering what would be refused.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { JumpTarget, WidgetData } from "@hiroba/shared";
+import { embedFrameUrl, isHttpUrl, type JumpTarget, type WidgetData } from "@hiroba/shared";
 import { BoardCanvas, type CanvasApi, type Tool } from "./Canvas.tsx";
 import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
@@ -36,6 +36,7 @@ import {
   IconEye,
   IconHistory,
   IconLayoutBoard,
+  IconLayoutCards,
   IconLayoutGrid,
   IconLine,
   IconListNumbers,
@@ -84,6 +85,7 @@ const TOOLS: ToolDef[] = [
   { t: "connector", label: "矢印", key: "L", icon: TOOL_ICONS.connector },
   { t: "chat", label: "チャット", key: "M", icon: TOOL_ICONS.chat },
   { t: "calendar", label: "カレンダー", key: "C", icon: TOOL_ICONS.calendar },
+  { t: "embed", label: "埋め込み", key: "E", icon: TOOL_ICONS.embed },
 ];
 
 const SWATCHES = ["#fde68a", "#bbf7d0", "#bfdbfe", "#fecaca", "#e9d5ff", "#fed7aa", "#ffffff"];
@@ -266,8 +268,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const one = selected.length === 1 ? selected[0] : undefined;
   const richEditor = useActiveEditor();
   const boardCtx = useMemo<BoardContextValue>(
-    () => ({ boardId: board.id, role: board.role, user, guest: guest ?? null, guestPolicy: board.guestPolicy, online: !bench, onEvent: session.onEvent }),
-    [board.id, board.role, user, guest, board.guestPolicy, bench, session],
+    () => ({ boardId: board.id, role: board.role, user, guest: guest ?? null, guestPolicy: board.guestPolicy, canEdit, online: !bench, onEvent: session.onEvent }),
+    [board.id, board.role, user, guest, board.guestPolicy, canEdit, bench, session],
   );
 
   const onPickTarget = (id: string) => {
@@ -542,6 +544,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               <input value={String(one.props.title ?? "")} maxLength={100} onChange={(e) => store.update(one.id, { props: { ...one.props, title: e.target.value } })} />
             </label>
           )}
+          {one?.type === "embed" && <EmbedEditor w={one} store={store} embedHosts={config?.embedHosts ?? []} />}
           {one?.type === "frame" && (
             <>
               <label className="row">
@@ -769,4 +772,38 @@ function Hud({ stats, total, camera }: { stats: { rendered: number; mode: string
 
 const statusLabel = (s: SyncStatus) => ({ local: "ローカル", connecting: "接続中…", synced: "保存済み", offline: "オフライン" })[s];
 export const typeLabel = (t: string) =>
-  (({ sticky: "付箋", text: "テキスト", shape: "図形", image: "画像", button: "ボタン", frame: "フレーム", ink: "手描き" }) as Record<string, string>)[t] ?? t;
+  (({ sticky: "付箋", text: "テキスト", shape: "図形", image: "画像", button: "ボタン", frame: "フレーム", ink: "手描き", connector: "矢印", chat: "チャット", calendar: "カレンダー", embed: "埋め込み" }) as Record<string, string>)[t] ?? t;
+
+/** Inspector for an embed widget: change the link, and card / player when the link can be framed. */
+function EmbedEditor({ w, store, embedHosts }: { w: WidgetData; store: Session["store"]; embedHosts: string[] }) {
+  const url = String(w.props.url ?? "");
+  const [draft, setDraft] = useState(url);
+  useEffect(() => setDraft(url), [url]);
+  const framable = !!url && !!embedFrameUrl(url, embedHosts);
+  const commit = () => {
+    const v = draft.trim();
+    if (v === url) return;
+    if (v && !isHttpUrl(v)) return setDraft(url);
+    store.update(w.id, { props: { ...w.props, url: v, mode: v && embedFrameUrl(v, embedHosts) ? "frame" : "card" } });
+  };
+  return (
+    <>
+      <label className="row">
+        URL
+        <input type="url" value={draft} maxLength={2048} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
+      </label>
+      {framable && (
+        <div className="row seg" role="group" aria-label="表示方法">
+          <button className={w.props.mode === "frame" ? "on" : ""} aria-pressed={w.props.mode === "frame"} onClick={() => store.update(w.id, { props: { ...w.props, mode: "frame" } })}>
+            <Ico icon={IconPlayerPlay} />
+            プレーヤー
+          </button>
+          <button className={w.props.mode !== "frame" ? "on" : ""} aria-pressed={w.props.mode !== "frame"} onClick={() => store.update(w.id, { props: { ...w.props, mode: "card" } })}>
+            <Ico icon={IconLayoutCards} />
+            カード
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

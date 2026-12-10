@@ -30,6 +30,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return <Ctx.Provider value={{ user, config, loading, refresh, setUser }}>{children}</Ctx.Provider>;
 }
 
+/** Server config, or null outside the provider (e.g. while loading). */
+export function useServerConfig(): ServerConfig | null {
+  return useContext(Ctx)?.config ?? null;
+}
+
 export function useAuth(): AuthState {
   const c = useContext(Ctx);
   if (!c) throw new Error("useAuth outside AuthProvider");

@@ -35,6 +35,11 @@ const propsByType = {
   }),
   chat: z.object({ title: z.string().max(100) }),
   calendar: z.object({ title: z.string().max(100), view: z.enum(["month", "week"]) }),
+  embed: z.object({
+    // empty until someone pastes a link
+    url: z.string().max(2048).refine((u) => u === "" || /^https?:\/\/[^\s/]+/i.test(u), "only http(s) URLs"),
+    mode: z.enum(["card", "frame"]),
+  }),
   ink: z.object({
     points: z.array(z.number().finite()).max(LIMITS.maxInkPoints * 2),
     color: z.string().max(32),
