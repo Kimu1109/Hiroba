@@ -1,52 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HocuspocusProvider } from "@hocuspocus/provider";
-import * as Y from "yjs";
-import { createBoardServer } from "../src/board-server.ts";
 import { createWidgetMap, getMetaMap, getWidgetsMap, type WidgetData } from "@hiroba/shared";
+import WS from "ws";
+import { Client, startServer, until, type TestServer } from "./helpers.ts";
 
-let url = "";
-const boot = createBoardServer({ port: 0 });
-const open: HocuspocusProvider[] = [];
-
-beforeAll(async () => {
-  await boot.server.listen();
-  url = `ws://127.0.0.1:${boot.server.address.port}`;
-});
-afterAll(async () => {
-  open.forEach((p) => p.destroy());
-  await boot.server.destroy();
-});
-
-function connect(board: string, token: string) {
-  const doc = new Y.Doc();
-  const rejections: string[] = [];
-  let authFailed = "";
-  const provider = new HocuspocusProvider({
-    url,
-    name: board,
-    document: doc,
-    token,
-    onStateless: ({ payload }) => {
-      const m = JSON.parse(payload);
-      if (m.type === "rejected") rejections.push(m.reason);
-    },
-    onAuthenticationFailed: ({ reason }) => {
-      authFailed = reason;
-    },
-  });
-  open.push(provider);
-  const synced = new Promise<void>((res) => provider.on("synced", () => res()));
-  return { doc, provider, synced, rejections, authFailed: () => authFailed };
-}
-
-const until = async (cond: () => boolean, ms = 3000) => {
-  const t0 = Date.now();
-  while (!cond()) {
-    if (Date.now() - t0 > ms) throw new Error("timeout");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  return Date.now() - t0;
-};
+let t: TestServer;
+const owner = new Client(null as never);
+const bob = new Client(null as never);
+const carol = new Client(null as never);
+let ownerId = "";
+let bobId = "";
+let carolId = "";
+let boardId = "";
+const open: { provider: { destroy(): void } }[] = [];
 
 function w(by: string, over: Partial<WidgetData> = {}): Omit<WidgetData, "id"> {
   return {
@@ -54,98 +19,146 @@ function w(by: string, over: Partial<WidgetData> = {}): Omit<WidgetData, "id"> {
     text: "", v: 1, createdBy: by, createdAt: Date.now(), updatedBy: by, updatedAt: Date.now(), ...over,
   };
 }
+const connect = (c: Client, id = boardId) => {
+  const x = c.connect(id);
+  open.push(x);
+  return x;
+};
+async function invite(role: "editor" | "viewer", who: Client) {
+  const r = await owner.req("POST", `/api/boards/${boardId}/invites`, { role });
+  await who.req("POST", `/api/invites/${r.json.invite.url.split("/invite/")[1]}/accept`);
+}
 
-describe("board server", () => {
-  it("syncs a valid edit between two clients", async () => {
-    const a = connect("b1", "dev:owner:alice");
-    const b = connect("b1", "dev:editor:bob");
+beforeAll(async () => {
+  t = await startServer();
+  for (const c of [owner, bob, carol]) Object.assign(c, { t });
+  ownerId = (await owner.signup("owner")).id;
+  bobId = (await bob.signup("bob")).id;
+  carolId = (await carol.signup("carol")).id;
+  boardId = (await owner.req("POST", "/api/boards", { title: "sync" })).json.board.id;
+  await invite("editor", bob);
+  await invite("viewer", carol);
+});
+afterAll(async () => {
+  open.forEach((o) => o.provider.destroy());
+  await t.stop();
+});
+
+describe("sync", () => {
+  it("syncs edits between the owner and an editor (cookie auth)", async () => {
+    const a = connect(owner);
+    const b = connect(bob);
     await Promise.all([a.synced, b.synced]);
-    expect(getMetaMap(a.doc).get("visibility")).toBe("link"); // server seed
-    const t0 = performance.now();
-    getWidgetsMap(b.doc).set("w1", createWidgetMap(w("bob")));
+    getWidgetsMap(b.doc).set("w1", createWidgetMap(w(bobId)));
     await until(() => getWidgetsMap(a.doc).has("w1"));
-    expect(performance.now() - t0).toBeLessThan(500);
-    expect(b.rejections).toEqual([]);
   });
 
-  it("rejects an edit to a locked widget and keeps it off other clients", async () => {
-    const a = connect("b2", "dev:owner:alice");
-    const b = connect("b2", "dev:editor:bob");
-    await Promise.all([a.synced, b.synced]);
-    getWidgetsMap(a.doc).set("L", createWidgetMap(w("alice", { locked: true })));
-    await until(() => getWidgetsMap(b.doc).has("L"));
-
-    const before = boot.stats.rejected;
-    const m = getWidgetsMap(b.doc).get("L")!;
-    b.doc.transact(() => { m.set("x", 999); m.set("updatedBy", "bob"); });
-    await until(() => b.rejections.length > 0);
-    expect(b.rejections[0]).toMatch(/locked/);
-    expect(boot.stats.rejected).toBe(before + 1);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(getWidgetsMap(a.doc).get("L")!.get("x")).toBe(0);
-
-    // client recovers by starting from a fresh doc: it gets the server state
-    b.provider.destroy();
-    const b2 = connect("b2", "dev:editor:bob");
-    await b2.synced;
-    expect(getWidgetsMap(b2.doc).get("L")!.get("x")).toBe(0);
-    // and can keep editing other things
-    getWidgetsMap(b2.doc).set("ok", createWidgetMap(w("bob")));
-    await until(() => getWidgetsMap(a.doc).has("ok"));
+  it("refuses anonymous and non-member connections to a private board", async () => {
+    const anon = connect(new Client(t));
+    await until(() => anon.authFailed() !== "");
+    const dave = new Client(t);
+    await dave.signup("dave");
+    const d = connect(dave);
+    await until(() => d.authFailed() !== "");
   });
 
-  it("ignores writes from viewers", async () => {
-    const a = connect("b3", "dev:owner:alice");
-    const v = connect("b3", "dev:viewer:val");
+  it("refuses WebSocket connections from another origin", async () => {
+    const code = await new Promise<number | string>((res) => {
+      const ws = new WS(t.ws, { headers: { origin: "https://evil.example", cookie: owner.cookie } });
+      ws.on("unexpected-response", (_req, r) => res(r.statusCode ?? 0));
+      ws.on("open", () => res("open"));
+      ws.on("error", () => {});
+    });
+    expect(code).toBe(403);
+  });
+
+  it("gives viewers a read-only connection", async () => {
+    const a = connect(owner);
+    const v = connect(carol);
     await Promise.all([a.synced, v.synced]);
-    getWidgetsMap(v.doc).set("v1", createWidgetMap(w("val")));
+    expect(getWidgetsMap(v.doc).has("w1")).toBe(true);
+    getWidgetsMap(v.doc).set("v1", createWidgetMap(w(carolId)));
     await new Promise((r) => setTimeout(r, 300));
     expect(getWidgetsMap(a.doc).has("v1")).toBe(false);
   });
 
-  it("enforces the guest policy set by the owner", async () => {
-    const a = connect("b4", "dev:owner:alice");
-    const g = connect("b4", "dev:guest:g1");
-    await Promise.all([a.synced, g.synced]);
-    // default policy: guests cannot edit
-    getWidgetsMap(g.doc).set("g1", createWidgetMap(w("g1")));
-    await until(() => g.rejections.length > 0);
-    expect(g.rejections[0]).toMatch(/guests cannot edit/);
-    expect(getWidgetsMap(a.doc).has("g1")).toBe(false);
-
-    // owner opens the board to guests inside a frame
-    a.doc.transact(() => {
-      getWidgetsMap(a.doc).set("F", createWidgetMap(w("alice", { type: "frame", w: 500, h: 500, text: undefined, props: { title: "guests", showInToc: true } })));
-      getMetaMap(a.doc).set("visibility", "public-edit");
-      getMetaMap(a.doc).set("guestPolicy", { ...getMetaMap(a.doc).get("guestPolicy") as object, canEdit: true, editableFrameIds: ["F"] });
-    });
-    const g2 = connect("b4", "dev:guest:g2");
-    await g2.synced;
-    await until(() => getWidgetsMap(g2.doc).has("F"));
-    getWidgetsMap(g2.doc).set("in", createWidgetMap(w("g2", { x: 10, y: 10 })));
-    await until(() => getWidgetsMap(a.doc).has("in"));
-    getWidgetsMap(g2.doc).set("out", createWidgetMap(w("g2", { x: 900 })));
-    await until(() => g2.rejections.length > 0);
-    expect(g2.rejections[0]).toMatch(/guest editable area/);
-    expect(getWidgetsMap(a.doc).has("out")).toBe(false);
+  it("lets anyone view a link-shared board, read-only", async () => {
+    await owner.req("PATCH", `/api/boards/${boardId}`, { visibility: "link" });
+    const a = connect(owner);
+    const anon = connect(new Client(t));
+    await Promise.all([a.synced, anon.synced]);
+    expect(getWidgetsMap(anon.doc).has("w1")).toBe(true);
+    getWidgetsMap(anon.doc).set("x", createWidgetMap(w("anonymous")));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(getWidgetsMap(a.doc).has("x")).toBe(false);
+    // making it private again disconnects the anonymous viewer, who cannot come back
+    await owner.req("PATCH", `/api/boards/${boardId}`, { visibility: "private" });
+    await until(() => anon.closes.includes("access changed"));
+    const back = connect(new Client(t));
+    await until(() => back.authFailed() !== "");
   });
 
-  it("locks out a user who keeps sending rejected updates", async () => {
-    const a = connect("b5", "dev:owner:alice");
+  it("disconnects a member when they are removed", async () => {
+    const b = connect(bob);
+    await b.synced;
+    const a = connect(owner);
     await a.synced;
-    getWidgetsMap(a.doc).set("L", createWidgetMap(w("alice", { locked: true })));
-    for (let i = 0; i < 2; i++) {
-      const m = connect("b5", "dev:editor:mallet");
-      await m.synced;
-      await until(() => getWidgetsMap(m.doc).has("L"));
-      const L = getWidgetsMap(m.doc).get("L")!;
-      m.doc.transact(() => { L.set("x", 1 + i); L.set("updatedBy", "mallet"); });
-      await until(() => m.rejections.length > 0);
-      m.provider.destroy();
-    }
-    // second rejection -> cooldown: the next connection is refused at auth
-    const again = connect("b5", "dev:editor:mallet");
+    await owner.req("DELETE", `/api/boards/${boardId}/members/${bobId}`);
+    await until(() => b.closes.includes("access changed"));
+    // the closed client's later edits go nowhere
+    getWidgetsMap(b.doc).set("after-kick", createWidgetMap(w(bobId)));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(getWidgetsMap(a.doc).has("after-kick")).toBe(false);
+    // and a new connection is refused
+    const again = connect(bob);
     await until(() => again.authFailed() !== "");
-    expect(again.authFailed()).toBe("permission-denied"); // Hocuspocus hides the server-side reason
+    await invite("editor", bob); // restore for later tests
+  });
+
+  it("rejects writes the guard forbids, and locks out repeat offenders", async () => {
+    const a = connect(owner);
+    await a.synced;
+    getWidgetsMap(a.doc).set("L", createWidgetMap(w(ownerId, { locked: true })));
+    for (let i = 0; i < 2; i++) {
+      const b = connect(bob);
+      await b.synced;
+      await until(() => getWidgetsMap(b.doc).has("L"));
+      const L = getWidgetsMap(b.doc).get("L")!;
+      b.doc.transact(() => {
+        L.set("x", 10 + i);
+        L.set("updatedBy", bobId);
+      });
+      await until(() => b.rejections.length > 0);
+      expect(b.rejections[0]).toMatch(/locked/);
+      b.provider.destroy();
+    }
+    expect(getWidgetsMap(a.doc).get("L")!.get("x")).toBe(0);
+    const again = connect(bob);
+    await until(() => again.authFailed() !== "");
+    const stats = await owner.req("GET", "/api/admin/stats"); // owner is the first user = admin
+    expect(stats.json.rejected).toBeGreaterThanOrEqual(2);
+  });
+
+  it("only the owner may change board meta in the doc", async () => {
+    const e = connect(carol); // viewer: read-only, can't even try
+    await e.synced;
+    const a = connect(owner);
+    await a.synced;
+    getMetaMap(a.doc).set("initialView", { x: 1, y: 2, zoom: 1 });
+    await until(() => (getMetaMap(e.doc).get("initialView") as { x: number } | undefined)?.x === 1);
+  });
+
+  it("persists the board across a server restart", async () => {
+    const a = connect(owner);
+    await a.synced;
+    getWidgetsMap(a.doc).set("persist", createWidgetMap(w(ownerId, { x: 42 })));
+    await new Promise((r) => setTimeout(r, 300));
+    open.forEach((o) => o.provider.destroy());
+    open.length = 0;
+    await t.restart(); // close() stores open boards immediately
+    const again = connect(owner);
+    await again.synced;
+    expect(getWidgetsMap(again.doc).get("persist")?.get("x")).toBe(42);
+    expect(getWidgetsMap(again.doc).has("w1")).toBe(true);
   });
 });

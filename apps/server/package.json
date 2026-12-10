@@ -8,8 +8,20 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/static": "^11.0.0",
     "@hocuspocus/server": "^4.10.0",
+    "@node-rs/argon2": "^2.2.2",
+    "fastify": "^5.12.8",
     "lib0": "^0.2.120",
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "ws": "^8.23.2",
     "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2"
   }
 }

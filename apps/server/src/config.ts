@@ -1,0 +1,43 @@
+/** Server configuration from environment variables (see .env.example). */
+import { resolve } from "node:path";
+
+export interface Config {
+  port: number;
+  host: string;
+  /** Public origin, e.g. https://hiroba.example.com (used for invite URLs and the Origin check). */
+  publicUrl: string;
+  databaseUrl: string;
+  /** Where uploaded images are stored. */
+  dataDir: string;
+  /** Built web app to serve; empty = API only (dev uses Vite). */
+  webDist: string;
+  allowSignup: boolean;
+  maxUploadMb: number;
+  /** Optional separate origin for images (D12), e.g. https://assets.example.com */
+  assetsUrl: string;
+  /** Send cookies with the Secure flag (on whenever PUBLIC_URL is https). */
+  secureCookies: boolean;
+  log: boolean;
+}
+
+const bool = (v: string | undefined, d: boolean) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const port = Number(env.PORT ?? 3000);
+  const publicUrl = (env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, "");
+  const databaseUrl = env.DATABASE_URL ?? "";
+  if (!databaseUrl) throw new Error("DATABASE_URL is required (e.g. postgres://hiroba:hiroba@localhost:5432/hiroba)");
+  return {
+    port,
+    host: env.HOST ?? "0.0.0.0",
+    publicUrl,
+    databaseUrl,
+    dataDir: resolve(env.DATA_DIR ?? "./data"),
+    webDist: env.WEB_DIST ?? "",
+    allowSignup: bool(env.ALLOW_SIGNUP, false),
+    maxUploadMb: Number(env.MAX_UPLOAD_MB ?? 20),
+    assetsUrl: (env.ASSETS_URL ?? "").replace(/\/$/, ""),
+    secureCookies: bool(env.SECURE_COOKIES, publicUrl.startsWith("https://")),
+    log: bool(env.LOG, true),
+  };
+}

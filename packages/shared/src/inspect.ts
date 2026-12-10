@@ -24,7 +24,7 @@ import {
   widgetToJSON,
   type WidgetData,
 } from "./model.ts";
-import { validateChange, type Actor, type Change } from "./validate.ts";
+import { validateChange, type Actor, type BoardPolicy, type Change } from "./validate.ts";
 
 export type CheckResult = { ok: true; changes: Change[]; micros: number } | { ok: false; reason: string; micros: number };
 
@@ -59,7 +59,11 @@ export class BoardGuard {
     this.shadow = BoardGuard.clone(this.real);
   }
 
-  check(update: Uint8Array, actor: Actor): CheckResult {
+  /**
+   * @param policy board permissions from the server's database. When omitted,
+   *               they are read from the document's meta map (tests, M0).
+   */
+  check(update: Uint8Array, actor: Actor, policy?: BoardPolicy): CheckResult {
     const t0 = performance.now();
     const done = (r: { ok: true; changes: Change[] } | { ok: false; reason: string }): CheckResult => {
       if (!r.ok) this.resync();
@@ -95,10 +99,9 @@ export class BoardGuard {
     const shadowWidgets = getWidgetsMap(this.shadow);
     if (shadowWidgets.size > LIMITS.maxWidgetsPerBoard) return done({ ok: false, reason: "too many widgets" });
 
-    const policy = { visibility: readVisibility(this.real), guestPolicy: readGuestPolicy(this.real) };
     const env = {
       actor,
-      policy,
+      policy: policy ?? { visibility: readVisibility(this.real), guestPolicy: readGuestPolicy(this.real) },
       getFrame: (id: string) => readWidget(shadowWidgets, id),
     };
     for (const c of changes) {

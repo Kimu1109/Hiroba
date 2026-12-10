@@ -1,0 +1,190 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { Config } from "../config.ts";
+import type { Db } from "../db.ts";
+import type { Sync } from "../sync.ts";
+import { atLeast, boardAccess, policyOf, ROLE_RANK, type BoardRole, type BoardRow } from "../access.ts";
+import { fail, parse, requireUser } from "../http.ts";
+import { newId, newToken, sha256 } from "../ids.ts";
+
+const title = z.string().trim().min(1).max(120);
+// M1 offers private / link; the others arrive with their milestones (team: M3, public-*: M2/M3)
+const visibility = z.enum(["private", "link"]);
+const memberRole = z.enum(["editor", "viewer"]);
+const idParam = z.object({ id: z.string().min(1).max(64) });
+
+const boardJson = (b: BoardRow, role: BoardRole) => ({
+  id: b.id,
+  title: b.title,
+  visibility: b.visibility,
+  ownerId: b.owner_id,
+  role,
+  createdAt: b.created_at,
+  updatedAt: b.updated_at,
+});
+
+export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Config) {
+  async function access(boardId: string, userId: string | null, min: BoardRole) {
+    const a = await boardAccess(db, boardId, userId);
+    if (!a) fail(404, "not_found", "ボードが見つからないか、アクセス権がありません");
+    if (!atLeast(a!.role, min)) fail(403, "forbidden", "この操作の権限がありません");
+    return a!;
+  }
+
+  app.get("/api/boards", async (req) => {
+    const user = requireUser(req);
+    const rows = await db.query<BoardRow & { role: BoardRole }>(
+      `SELECT b.*, CASE WHEN b.owner_id = $1 THEN 'owner' ELSE m.role END AS role
+         FROM boards b LEFT JOIN board_members m ON m.board_id = b.id AND m.user_id = $1
+        WHERE b.deleted_at IS NULL AND (b.owner_id = $1 OR m.user_id IS NOT NULL)
+        ORDER BY b.updated_at DESC`,
+      [user.id],
+    );
+    return { boards: rows.map((r) => boardJson(r, r.role)) };
+  });
+
+  app.post("/api/boards", async (req) => {
+    const user = requireUser(req);
+    const body = parse(z.object({ title }), req.body);
+    const [b] = await db.query<BoardRow>(`INSERT INTO boards (id, owner_id, title) VALUES ($1, $2, $3) RETURNING *`, [newId(), user.id, body.title]);
+    return { board: boardJson(b!, "owner") };
+  });
+
+  app.get("/api/boards/:id", async (req) => {
+    const { id } = parse(idParam, req.params);
+    const a = await access(id, req.user?.id ?? null, "viewer");
+    return { board: boardJson(a.board, a.role) };
+  });
+
+  app.patch("/api/boards/:id", async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(z.object({ title: title.optional(), visibility: visibility.optional() }), req.body);
+    const a = await access(id, user.id, body.visibility ? "owner" : "editor");
+    const [b] = await db.query<BoardRow>(
+      `UPDATE boards SET title = COALESCE($2, title), visibility = COALESCE($3, visibility), updated_at = now() WHERE id = $1 RETURNING *`,
+      [id, body.title ?? null, body.visibility ?? null],
+    );
+    if (body.visibility && body.visibility !== a.board.visibility) {
+      sync.setPolicy(id, policyOf(b!));
+      // re-authorise everyone who only had access through the old visibility
+      sync.closeConnections(id, (ctx) => ctx.actor.role === "viewer");
+    }
+    return { board: boardJson(b!, a.role) };
+  });
+
+  app.delete("/api/boards/:id", async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await access(id, user.id, "owner");
+    await db.query("UPDATE boards SET deleted_at = now() WHERE id = $1", [id]);
+    sync.closeConnections(id);
+    return { ok: true };
+  });
+
+  // ---- members ----
+
+  app.get("/api/boards/:id/members", async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const a = await access(id, user.id, "viewer");
+    const isOwner = a.role === "owner";
+    const rows = await db.query<{ id: string; display_name: string; email: string; role: BoardRole }>(
+      `SELECT u.id, u.display_name, u.email, 'owner' AS role FROM users u WHERE u.id = $2
+       UNION ALL
+       SELECT u.id, u.display_name, u.email, m.role FROM board_members m JOIN users u ON u.id = m.user_id WHERE m.board_id = $1
+       ORDER BY role, display_name`,
+      [id, a.board.owner_id],
+    );
+    // emails are visible to the owner only
+    return { members: rows.map((r) => ({ id: r.id, displayName: r.display_name, role: r.role, ...(isOwner ? { email: r.email } : {}) })) };
+  });
+
+  app.patch("/api/boards/:id/members/:userId", async (req) => {
+    const user = requireUser(req);
+    const { id, userId } = parse(idParam.extend({ userId: z.string().min(1).max(64) }), req.params);
+    const { role } = parse(z.object({ role: memberRole }), req.body);
+    await access(id, user.id, "owner");
+    const r = await db.query("UPDATE board_members SET role = $3 WHERE board_id = $1 AND user_id = $2 RETURNING user_id", [id, userId, role]);
+    if (!r.length) fail(404, "not_found");
+    sync.closeConnections(id, (ctx) => ctx.userId === userId);
+    return { ok: true };
+  });
+
+  app.delete("/api/boards/:id/members/:userId", async (req) => {
+    const user = requireUser(req);
+    const { id, userId } = parse(idParam.extend({ userId: z.string().min(1).max(64) }), req.params);
+    // the owner removes anyone; a member may leave
+    await access(id, user.id, userId === user.id ? "viewer" : "owner");
+    await db.query("DELETE FROM board_members WHERE board_id = $1 AND user_id = $2", [id, userId]);
+    sync.closeConnections(id, (ctx) => ctx.userId === userId);
+    return { ok: true };
+  });
+
+  // ---- invite links ----
+
+  app.get("/api/boards/:id/invites", async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await access(id, user.id, "owner");
+    const rows = await db.query<{ id: string; role: string; created_at: Date }>(
+      "SELECT id, role, created_at FROM invites WHERE board_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC",
+      [id],
+    );
+    return { invites: rows.map((r) => ({ id: r.id, role: r.role, createdAt: r.created_at })) };
+  });
+
+  app.post("/api/boards/:id/invites", async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const { role } = parse(z.object({ role: memberRole }), req.body);
+    await access(id, user.id, "owner");
+    const token = newToken();
+    const inviteId = newId();
+    await db.query("INSERT INTO invites (id, token_hash, board_id, role, created_by) VALUES ($1, $2, $3, $4, $5)", [inviteId, sha256(token), id, role, user.id]);
+    // the token is shown once; only its hash is stored
+    return { invite: { id: inviteId, role, url: `${config.publicUrl}/invite/${token}` } };
+  });
+
+  app.delete("/api/boards/:id/invites/:inviteId", async (req) => {
+    const user = requireUser(req);
+    const { id, inviteId } = parse(idParam.extend({ inviteId: z.string().min(1).max(64) }), req.params);
+    await access(id, user.id, "owner");
+    await db.query("UPDATE invites SET revoked_at = now() WHERE id = $1 AND board_id = $2", [inviteId, id]);
+    return { ok: true };
+  });
+
+  const tokenParam = z.object({ token: z.string().min(20).max(100) });
+  const findInvite = async (token: string) => {
+    const inv = await db.one<{ board_id: string; role: "editor" | "viewer"; title: string }>(
+      `SELECT i.board_id, i.role, b.title FROM invites i JOIN boards b ON b.id = i.board_id
+        WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND b.deleted_at IS NULL`,
+      [sha256(token)],
+    );
+    if (!inv) fail(404, "invite_invalid", "招待リンクが無効か、取り消されています");
+    return inv!;
+  };
+
+  app.get("/api/invites/:token", async (req) => {
+    const { token } = parse(tokenParam, req.params);
+    const inv = await findInvite(token);
+    return { invite: { boardId: inv.board_id, boardTitle: inv.title, role: inv.role } };
+  });
+
+  app.post("/api/invites/:token/accept", async (req) => {
+    const user = requireUser(req);
+    const { token } = parse(tokenParam, req.params);
+    const inv = await findInvite(token);
+    const a = await boardAccess(db, inv.board_id, user.id);
+    const isMember = a && a.role !== "owner" && (await db.one("SELECT 1 FROM board_members WHERE board_id = $1 AND user_id = $2", [inv.board_id, user.id]));
+    if (a?.role === "owner") return { boardId: inv.board_id };
+    if (isMember && ROLE_RANK[a!.role] >= ROLE_RANK[inv.role]) return { boardId: inv.board_id }; // never downgrade
+    await db.query(
+      `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, $3)
+       ON CONFLICT (board_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+      [inv.board_id, user.id, inv.role],
+    );
+    sync.closeConnections(inv.board_id, (ctx) => ctx.userId === user.id);
+    return { boardId: inv.board_id };
+  });
+}

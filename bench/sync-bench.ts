@@ -3,13 +3,13 @@
  *
  *   npx tsx bench/sync-bench.ts [--n 5000] [--clients 20] [--out bench/results/sync.json]
  *
- * Runs the real board server in-process and connects Hocuspocus clients over
- * WebSocket on localhost.
+ * Runs the real server in-process on a throwaway PostgreSQL database
+ * (TEST_DATABASE_URL, default postgres://hiroba:hiroba@127.0.0.1:5432/hiroba)
+ * and connects Hocuspocus clients over WebSocket on localhost.
  */
-import { HocuspocusProvider } from "@hocuspocus/provider";
 import * as Y from "yjs";
 import { writeFileSync } from "node:fs";
-import { createBoardServer } from "../apps/server/src/board-server.ts";
+import { Client, startServer } from "../apps/server/test/helpers.ts";
 import { seedBench } from "../apps/web/src/bench.ts";
 import { BoardGuard, getWidgetsMap } from "@hiroba/shared";
 
@@ -28,16 +28,22 @@ const pct = (xs: number[], p: number) => {
 const mb = () => Math.round(process.memoryUsage().heapUsed / 1e5) / 10;
 const gc = () => (globalThis as { gc?: () => void }).gc?.();
 
-const boot = createBoardServer({ port: 0 });
-await boot.server.listen();
-const url = `ws://127.0.0.1:${boot.server.address.port}`;
-const providers: HocuspocusProvider[] = [];
-
-function connect(name: string, token: string) {
-  const doc = new Y.Doc();
-  const provider = new HocuspocusProvider({ url, name, document: doc, token });
-  providers.push(provider);
-  return { doc, provider, synced: new Promise<void>((r) => provider.on("synced", () => r())) };
+const srv = await startServer();
+const ownerClient = new Client(srv);
+const ownerId = (await ownerClient.signup("owner")).id;
+const boardId = (await ownerClient.req("POST", "/api/boards", { title: "bench" })).json.board.id as string;
+const editorClient = new Client(srv);
+await editorClient.signup("joiner");
+const invite = async (c: Client, role: "editor" | "viewer") => {
+  const r = await ownerClient.req("POST", `/api/boards/${boardId}/invites`, { role });
+  await c.req("POST", `/api/invites/${r.json.invite.url.split("/invite/")[1]}/accept`);
+};
+await invite(editorClient, "editor");
+const providers: { provider: { destroy(): void } }[] = [];
+function connect(c: Client) {
+  const x = c.connect(boardId);
+  providers.push(x);
+  return x;
 }
 const waitFor = async (cond: () => boolean, ms = 20_000) => {
   const t0 = performance.now();
@@ -52,28 +58,36 @@ const result: Record<string, unknown> = { n: N, clients: CLIENTS, date: new Date
 // 1. owner uploads a big board (one large update through the guard)
 gc();
 const heap0 = mb();
-const owner = connect("big", "dev:owner:bench");
+const owner = connect(ownerClient);
 await owner.synced;
 const local = new Y.Doc();
-seedBench(local, N, "bench");
+seedBench(local, N, ownerId);
 const bytes = Y.encodeStateAsUpdate(local);
 result.docBytes = bytes.byteLength;
 let t = performance.now();
 Y.applyUpdate(owner.doc, bytes);
-await waitFor(() => getWidgetsMap(boot.guards.get("big")!.shadow).size >= N);
+await waitFor(() => (srv.server.sync.guards.get(boardId) ? getWidgetsMap(srv.server.sync.guards.get(boardId)!.shadow).size : 0) >= N);
 result.uploadAndValidateMs = Math.round(performance.now() - t);
 gc();
 result.serverHeapForBoardMB = Math.round((mb() - heap0) * 10) / 10; // real + shadow (+ owner client doc in this process)
 
 // 2. cold join: a new client syncs the whole board
 t = performance.now();
-const joiner = connect("big", "dev:editor:joiner");
+const joiner = connect(editorClient);
 await joiner.synced;
 await waitFor(() => getWidgetsMap(joiner.doc).size >= N);
 result.coldJoinMs = Math.round(performance.now() - t);
 
 // 3. edit latency with many clients connected: A moves a widget, B sees it
-const others = Array.from({ length: CLIENTS - 2 }, (_, i) => connect("big", `dev:viewer:v${i}`));
+const others = [];
+for (let i = 0; i < CLIENTS - 2; i++) {
+  // created directly: the HTTP signup is rate-limited per IP
+  const c = new Client(srv);
+  const u = await srv.server.auth.signup(`viewer${i}@example.com`, "correct horse battery", `viewer${i}`);
+  c.cookie = `hiroba_session=${await srv.server.auth.createSession(u.id)}`;
+  await invite(c, "viewer");
+  others.push(connect(c));
+}
 await Promise.all(others.map((o) => o.synced));
 const a = owner;
 const b = joiner;
@@ -85,7 +99,7 @@ for (const [i, id] of ids.entries()) {
   const t0 = performance.now();
   a.doc.transact(() => {
     m.set("x", x);
-    m.set("updatedBy", "bench");
+    m.set("updatedBy", ownerId);
     m.set("updatedAt", Date.now());
   });
   await waitFor(() => getWidgetsMap(b.doc).get(id)!.get("x") === x);
@@ -94,11 +108,11 @@ for (const [i, id] of ids.entries()) {
 result.editLatencyMs = { p50: pct(lat, 0.5), p95: pct(lat, 0.95), max: pct(lat, 1) };
 
 // 4. guard cost per update on this board (from the server's own timings)
-const res = await fetch(`http://127.0.0.1:${boot.server.address.port}/stats`).then((r) => r.json());
-result.guardCheckMicros = res.checkMicros;
+const res = await ownerClient.req("GET", "/api/admin/stats");
+result.guardCheckMicros = res.json.checkMicros;
 
 // 5. rollback cost: rebuilding the shadow after a rejection
-const g = boot.guards.get("big")!;
+const g = srv.server.sync.guards.get(boardId)!;
 const rb: number[] = [];
 for (let i = 0; i < 10; i++) {
   const t0 = performance.now();
@@ -149,6 +163,6 @@ result.rollbackMsBySize = scale;
 
 console.log(JSON.stringify(result, null, 2));
 writeFileSync(OUT, JSON.stringify(result, null, 2));
-providers.forEach((p) => p.destroy());
-await boot.server.destroy();
+providers.forEach((p) => p.provider.destroy());
+await srv.stop();
 process.exit(0);
