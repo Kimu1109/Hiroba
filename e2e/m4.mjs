@@ -89,6 +89,41 @@ await viewer.page.evaluate(({ w, h }) => {
 await viewer.page.locator(".present-pos", { hasText: "3 / 3" }).waitFor();
 ok("a #slide link opens the presentation, and a swipe moves to the next slide");
 
+// ---- templates: a new board from a built-in template, a duplicate, a shared template ----
+await O.goto(`${URL}/boards`);
+await O.getByRole("button", { name: "新しいボード" }).click();
+await O.getByRole("dialog", { name: "新しいボード" }).getByRole("button", { name: /かんばん/ }).click();
+await O.waitForURL(/\/b\//);
+await O.waitForSelector(".status-synced");
+for (const t of ["やること", "進行中", "完了"]) await O.locator(".frame-title", { hasText: t }).waitFor();
+await shot(O, "m4-2-kanban");
+ok("a board made from the kanban template has its three columns");
+
+const kanbanUrl = O.url().split("#")[0];
+await O.getByRole("button", { name: "管理" }).click();
+await O.getByRole("tab", { name: "複製・書き出し" }).click();
+await O.getByLabel("このサーバーの全員にテンプレートとして公開する").check();
+await O.getByLabel("説明").fill("チームのかんばん");
+await O.getByLabel("説明").blur();
+await O.getByRole("button", { name: "このボードを複製" }).click();
+await O.waitForURL((u) => u.href.split("#")[0] !== kanbanUrl);
+await O.waitForFunction(() => document.querySelector(".board-title-input")?.value === "かんばん のコピー");
+await O.locator(".frame-title", { hasText: "進行中" }).waitFor();
+ok("the board can be duplicated, and offered to everyone as a template");
+
+const member = await context("member");
+await member.api("POST", "/api/auth/signup", { email: `member-${run}@example.com`, password: "correct horse battery", displayName: "Member" }).catch(async () => {
+  // signup closed: let the owner (admin) open it for this run
+  await owner.api("PUT", "/api/admin/settings", { allowSignup: true });
+  await member.api("POST", "/api/auth/signup", { email: `member-${run}@example.com`, password: "correct horse battery", displayName: "Member" });
+});
+await member.page.goto(`${URL}/boards`);
+await member.page.getByRole("button", { name: "新しいボード" }).click();
+await member.page.getByRole("button", { name: /チームのかんばん/ }).click();
+await member.page.waitForURL(/\/b\//);
+await member.page.locator(".frame-title", { hasText: "完了" }).waitFor();
+ok("another person starts a board from the shared template");
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;

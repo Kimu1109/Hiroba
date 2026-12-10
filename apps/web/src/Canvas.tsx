@@ -314,6 +314,11 @@ export function BoardCanvas(p: Props) {
     if (!goHash(false)) {
       const iv = store.meta.initialView;
       if (iv) camera.set(camera.centeredOn(iv.x, iv.y, iv.zoom));
+      else {
+        // no saved view: show everything (a board made from a template does not start at 0,0)
+        const b = store.bounds();
+        if (b) camera.set(camera.fitting(b, 48, 1));
+      }
     }
     const onPop = () => goHash(true);
     window.addEventListener("popstate", onPop);

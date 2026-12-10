@@ -3,6 +3,7 @@ import { api, errorMessage, type Board } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
 import { UserMenu } from "../components/UserMenu.tsx";
+import { NewBoardDialog } from "../components/NewBoardDialog.tsx";
 import { Ico } from "../icons.tsx";
 import { IconPlus, IconUpload } from "@tabler/icons-react";
 
@@ -13,23 +14,13 @@ export function BoardsPage() {
   const { user } = useAuth();
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     api.boards().then((r) => setBoards(r.boards), (e) => setError(errorMessage(e)));
   }, []);
 
-  const create = async () => {
-    setCreating(true);
-    try {
-      const { board } = await api.createBoard("無題のボード");
-      navigate(`/b/${board.id}`);
-    } catch (e) {
-      setError(errorMessage(e));
-      setCreating(false);
-    }
-  };
 
   const onImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -63,7 +54,7 @@ export function BoardsPage() {
               {importing ? "読み込み中…" : "読み込む"}
               <input type="file" accept=".zip,application/zip" hidden disabled={importing} onChange={onImport} aria-label="ボードを読み込む" />
             </label>
-            <button className="primary" onClick={create} disabled={creating}>
+            <button className="primary" onClick={() => setPicking(true)}>
               <Ico icon={IconPlus} />
               新しいボード
             </button>
@@ -92,6 +83,7 @@ export function BoardsPage() {
           </ul>
         )}
       </section>
+      {picking && <NewBoardDialog onClose={() => setPicking(false)} />}
     </main>
   );
 }

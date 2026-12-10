@@ -325,4 +325,18 @@ export const embedApi = {
   preview: (url: string) => call<LinkPreview>("GET", `/api/og?url=${encodeURIComponent(url)}`),
 };
 
+export interface Templates {
+  builtin: { id: string; name: string; description: string }[];
+  shared: { id: string; title: string; description: string; ownerName: string }[];
+}
+
+export const templatesApi = {
+  list: () => call<Templates>("GET", "/api/templates"),
+  /** a built-in template id, or the id of a board shared as a template */
+  create: (template: string, title?: string) => call<{ board: Board }>("POST", "/api/boards/from-template", { template, ...(title ? { title } : {}) }),
+  duplicate: (boardId: string) => call<{ board: Board }>("POST", `/api/boards/${encodeURIComponent(boardId)}/duplicate`),
+  shared: (boardId: string) => call<{ shared: boolean; description: string }>("GET", `/api/boards/${encodeURIComponent(boardId)}/template`),
+  setShared: (boardId: string, shared: boolean, description = "") => call("PUT", `/api/boards/${encodeURIComponent(boardId)}/template`, { shared, description }),
+};
+
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

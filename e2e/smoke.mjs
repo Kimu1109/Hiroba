@@ -53,6 +53,7 @@ await owner.waitForURL("**/boards");
 ok("first visitor created the admin account");
 
 await owner.getByRole("button", { name: "新しいボード" }).click();
+await owner.getByRole("dialog", { name: "新しいボード" }).getByRole("button", { name: /空のボード/ }).click();
 await owner.waitForURL("**/b/*");
 const boardUrl = owner.url().split("#")[0];
 await owner.waitForSelector(".status-synced");

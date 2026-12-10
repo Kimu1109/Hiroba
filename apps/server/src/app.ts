@@ -33,6 +33,7 @@ import { publicRoutes } from "./routes/public.ts";
 import { embedRoutes } from "./routes/embed.ts";
 import { transferRoutes } from "./routes/transfer.ts";
 import { oidcRoutes } from "./routes/oidc.ts";
+import { templateRoutes } from "./routes/templates.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
@@ -144,6 +145,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   calendarLinkRoutes(app, db, calendars, config);
   embedRoutes(app, db, config);
   transferRoutes(app, db, sync, config);
+  templateRoutes(app, db, sync);
   oidcRoutes(app, db, auth, config);
 
   // ---- web app ----

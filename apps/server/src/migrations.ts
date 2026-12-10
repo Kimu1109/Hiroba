@@ -304,4 +304,13 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       CREATE INDEX calendar_sync_log_link ON calendar_sync_log(link_id, created_at DESC);
     `,
   },
+  {
+    id: "0007_templates",
+    sql: `
+      -- a board its owner offers to everyone on the instance as a starting point (M4)
+      ALTER TABLE boards ADD COLUMN template_at timestamptz;
+      ALTER TABLE boards ADD COLUMN template_description text NOT NULL DEFAULT '';
+      CREATE INDEX boards_templates ON boards(template_at) WHERE template_at IS NOT NULL;
+    `,
+  },
 ];

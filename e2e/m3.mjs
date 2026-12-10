@@ -166,7 +166,7 @@ ok("the calendar widget offers iCloud / CalDAV linking and reports connection pr
 
 // ---- export, then import as a new board ----
 await O.getByRole("button", { name: "管理" }).click();
-await O.getByRole("tab", { name: "書き出し" }).click();
+await O.getByRole("tab", { name: "複製・書き出し" }).click();
 const [download] = await Promise.all([O.waitForEvent("download"), O.getByRole("link", { name: ".zip で書き出す" }).click()]);
 const zipPath = await download.path();
 await O.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();

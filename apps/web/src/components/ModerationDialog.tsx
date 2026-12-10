@@ -1,8 +1,9 @@
 /** Board moderation for the owner (and instance admins): recent writers, reports, bans. */
 import { useCallback, useEffect, useState } from "react";
-import { IconArrowBackUp, IconBan, IconCheck, IconDownload, IconEye, IconX } from "@tabler/icons-react";
-import { errorMessage, moderationApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
+import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconEye, IconX } from "@tabler/icons-react";
+import { errorMessage, moderationApi, templatesApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
 import { Ico } from "../icons.tsx";
+import { navigate } from "../router.ts";
 
 const ago = (iso: string) => {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -81,7 +82,7 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
             締め出し中{bans?.length ? ` (${bans.length})` : ""}
           </button>
           <button role="tab" aria-selected={tab === "data"} className={tab === "data" ? "on" : ""} onClick={() => setTab("data")}>
-            書き出し
+            複製・書き出し
           </button>
         </div>
         {error && <p className="error">{error}</p>}
@@ -197,6 +198,7 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
               .zip で書き出す
             </a>
             <p className="small muted">共有の設定・メンバー・締め出し・履歴は含まれません。チャットの発言者は名前だけが残ります。</p>
+            <TemplateBox boardId={board.id} />
           </div>
         )}
         <p className="small muted">取り消しや締め出しの前の状態は「履歴」に残ります。</p>
@@ -204,3 +206,67 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
     </div>
   );
 }
+
+/** Duplicate the board, or offer it to everyone on this server as a template (M4). */
+function TemplateBox({ boardId }: { boardId: string }) {
+  const [state, setState] = useState<{ shared: boolean; description: string } | null>(null);
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    templatesApi.shared(boardId).then(
+      (s) => (setState(s), setDescription(s.description)),
+      (e) => setError(errorMessage(e)),
+    );
+  }, [boardId]);
+  const save = async (shared: boolean) => {
+    const before = state;
+    setState({ shared, description: shared ? description : "" }); // optimistic: the box flips at once
+    setError("");
+    try {
+      await templatesApi.setShared(boardId, shared, description);
+    } catch (e) {
+      setState(before);
+      setError(errorMessage(e));
+    }
+  };
+  return (
+    <>
+      <hr />
+      <button
+        onClick={async () => {
+          setBusy(true);
+          try {
+            const { board } = await templatesApi.duplicate(boardId);
+            navigate(`/b/${board.id}`);
+          } catch (e) {
+            setError(errorMessage(e));
+            setBusy(false);
+          }
+        }}
+        disabled={busy}
+      >
+        <Ico icon={IconCopy} />
+        このボードを複製
+      </button>
+      <p className="small muted">部品と画像をコピーした新しい非公開ボードを作ります (チャットと予定はコピーしません)。</p>
+      {state && (
+        <div className="template-share">
+          <label className="row">
+            <input type="checkbox" checked={state.shared} onChange={(e) => void save(e.target.checked)} />
+            このサーバーの全員にテンプレートとして公開する
+          </label>
+          <p className="small muted">公開すると、ほかの人が「新しいボード」からこのボードの形をコピーして使えます。ボード自体は見えるようになりません。</p>
+          {state.shared && (
+            <label className="field">
+              説明
+              <input value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} onBlur={() => description !== state.description && void save(true)} />
+            </label>
+          )}
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+    </>
+  );
+}
+
