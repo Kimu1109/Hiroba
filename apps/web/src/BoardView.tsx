@@ -16,8 +16,10 @@ import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
 import { UserMenu } from "./components/UserMenu.tsx";
 import { RichTools } from "./components/RichTools.tsx";
-import { useActiveEditor } from "./richtext.tsx";
+import { preloadRichEditor, useActiveEditor } from "./richtext.tsx";
 import { HistoryDialog } from "./components/HistoryDialog.tsx";
+import { Minimap } from "./components/Minimap.tsx";
+import { Toc } from "./components/Toc.tsx";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
 
 const q = new URLSearchParams(location.search);
@@ -117,6 +119,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(() => window.innerWidth >= 768);
   const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
   const statsRef = useRef(stats);
   statsRef.current = stats;
@@ -124,6 +128,15 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
 
   useEffect(() => {
     if (!canEdit) setViewMode(true);
+  }, [canEdit]);
+
+  // Fetch the rich-text editor in the background for people who can edit, so
+  // the first keystrokes in a new text widget are not lost while it loads.
+  useEffect(() => {
+    if (!canEdit) return;
+    // (Safari has no requestIdleCallback; a short timeout does the same job)
+    const id = setTimeout(() => void preloadRichEditor(), 300);
+    return () => clearTimeout(id);
   }, [canEdit]);
 
   // drop selected ids that no longer exist
@@ -320,7 +333,24 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
         </div>
       )}
 
+      {minimapOpen && <Minimap store={store} camera={camera} />}
+      {tocOpen && (
+        <Toc
+          store={store}
+          onJump={(id) => {
+            apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: id });
+            if (window.innerWidth < 768) setTocOpen(false);
+          }}
+          onClose={() => setTocOpen(false)}
+        />
+      )}
       <div className="zoombar">
+        <button className={tocOpen ? "on" : ""} onClick={() => setTocOpen((o) => !o)} title="目次 (フレームの一覧)">
+          目次
+        </button>
+        <button className={minimapOpen ? "on" : ""} onClick={() => setMinimapOpen((o) => !o)} aria-label="ミニマップ" title="ミニマップ">
+          ▦
+        </button>
         <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8)} aria-label="縮小">
           −
         </button>
@@ -382,10 +412,20 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
             </label>
           )}
           {one?.type === "frame" && (
-            <label className="row">
-              タイトル
-              <input value={String(one.props.title ?? "")} onChange={(e) => store.update(one.id, { props: { ...one.props, title: e.target.value } })} />
-            </label>
+            <>
+              <label className="row">
+                タイトル
+                <input value={String(one.props.title ?? "")} onChange={(e) => store.update(one.id, { props: { ...one.props, title: e.target.value } })} />
+              </label>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={one.props.showInToc !== false}
+                  onChange={(e) => store.update(one.id, { props: { ...one.props, showInToc: e.target.checked } })}
+                />
+                目次に表示
+              </label>
+            </>
           )}
           {one?.type === "image" && (
             <label className="row">

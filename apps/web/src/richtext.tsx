@@ -7,7 +7,7 @@
  * names become elements, links must be http(s)/mailto, no innerHTML.
  * Editing: a Tiptap editor bound to the fragment is mounted for that widget only.
  */
-import { createContext, lazy, useContext, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, lazy, useContext, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import * as Y from "yjs";
 import type { Editor } from "@tiptap/react";
 import type { BoardStore } from "./store.ts";
@@ -86,8 +86,28 @@ export function useActiveEditor(): Editor | null {
   );
 }
 
-/** Tiptap is only downloaded when someone starts editing rich text. */
-export const RichEditor = lazy(() => import("./rich-editor.tsx"));
+/**
+ * Tiptap is only downloaded when it may be needed. Once it has been loaded in
+ * the background (preloadRichEditor), the component is used directly: going
+ * through React.lazy would still suspend on first use and delay the editor.
+ */
+type EditorProps = ComponentProps<typeof import("./rich-editor.tsx").default>;
+let loaded: ComponentType<EditorProps> | null = null;
+const LazyEditor = lazy(() => import("./rich-editor.tsx"));
+
+export function preloadRichEditor() {
+  return import("./rich-editor.tsx").then((m) => {
+    loaded = m.default;
+    m.warmUp();
+  });
+}
+
+export function RichEditor(props: EditorProps) {
+  // Pick once per editing session: switching components mid-edit (when the
+  // background load finishes) would remount the editor and drop keystrokes.
+  const [Impl] = useState<ComponentType<EditorProps>>(() => loaded ?? LazyEditor);
+  return <Impl {...props} />;
+}
 
 export function useStore() {
   return useContext(StoreContext);

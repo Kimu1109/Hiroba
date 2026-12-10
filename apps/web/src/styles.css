@@ -304,3 +304,21 @@ button.ghost { border-color: transparent; background: transparent; font-size: 20
 .dialog textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 .history-btn { display: inline-flex; gap: 4px; align-items: center; }
 @media (max-width: 767px) { .history-btn .long { display: none; } }
+
+/* ---------- minimap & table of contents ---------- */
+.minimap {
+  position: absolute; right: 10px; bottom: 58px; background: rgba(255,255,255,.92); border-radius: 10px; box-shadow: var(--shadow);
+  cursor: pointer; touch-action: none;
+}
+.zoombar button.on { background: var(--ink); color: #fff; }
+.toc {
+  position: absolute; right: 10px; bottom: 200px; width: 240px; max-height: 50vh; overflow: auto; background: var(--panel);
+  border-radius: 12px; box-shadow: var(--shadow); padding: 10px; font-size: 13px; z-index: 4;
+}
+.toc ol { margin: 6px 0 0; padding-left: 1.4em; }
+.toc li button { border: none; background: none; min-height: 28px; padding: 2px 4px; text-align: left; width: 100%; }
+.toc li button:hover { background: #f1f5f9; }
+@media (max-width: 767px) {
+  .minimap { bottom: calc(128px + env(safe-area-inset-bottom)); }
+  .toc { left: 8px; right: 8px; width: auto; bottom: calc(128px + env(safe-area-inset-bottom)); }
+}

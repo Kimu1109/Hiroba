@@ -73,7 +73,7 @@ await chatA.locator(".chat-body", { hasText: "やあ Alice" }).waitFor();
 ok("chat: both users post and see each other's messages live");
 
 // ---- calendar ----
-await A.mouse.click(1300, 860); // empty spot: deselect
+await A.mouse.click(700, 100); // empty canvas: deselect (and leave any text box)
 await A.keyboard.press("c");
 await A.mouse.click(820, 420);
 const calA = A.locator(".w-calendar");
@@ -90,14 +90,14 @@ ok("calendar: an event added by one user appears for the other");
 await shot(A, "m2-1-chat-calendar");
 
 // ---- connectors ----
-await A.mouse.click(1300, 860);
+await A.keyboard.press("Escape");
 const stickies = [];
 for (const [x, y] of [[300, 750], [650, 760]]) {
   await A.keyboard.press("n");
   await A.mouse.click(x, y);
   await A.keyboard.type(`S${stickies.length + 1}`);
   await A.keyboard.press("Escape");
-  await A.mouse.click(1300, 860);
+  await A.keyboard.press("Escape");
   stickies.push([x, y]);
 }
 await A.keyboard.press("l");
@@ -145,6 +145,44 @@ await B.keyboard.press("Escape");
 await A.locator(".w-sticky", { hasText: "復元後の編集" }).waitFor({ timeout: 5000 });
 ok("editing continues normally after a restore");
 await shot(B, "m2-3-after-restore");
+
+// ---- navigation: table of contents, minimap; text grows to fit ----
+await A.keyboard.press("Escape");
+await A.keyboard.press("t");
+const t0 = Date.now();
+await A.mouse.click(1150, 300);
+await A.locator(".rich-edit .tiptap.ProseMirror-focused").waitFor();
+console.log(`  (editor ready ${Date.now() - t0}ms after the click)`);
+
+for (let i = 1; i <= 8; i++) {
+  await A.keyboard.type(`行 ${i}`);
+  await A.keyboard.press("Enter");
+}
+await A.keyboard.press("Escape");
+const textBox = await A.locator(".w-text").boundingBox();
+if (textBox.height <= 130) throw new Error(`text widget did not grow (${textBox.height}px)`);
+ok(`a text widget grows to fit its content (${Math.round(textBox.height)}px)`);
+
+await A.keyboard.press("Escape");
+await A.evaluate(() => (location.hash = "#x=-4000&y=-3000&z=1")); // far from everything
+await A.waitForTimeout(600);
+await A.keyboard.press("f");
+await A.mouse.click(700, 450);
+await A.locator(".inspector input").first().fill("第1章");
+await A.keyboard.press("Escape");
+await A.evaluate(() => (location.hash = "#x=0&y=0&z=1"));
+await A.waitForTimeout(600);
+await A.getByRole("button", { name: "目次" }).click();
+await A.locator(".toc button", { hasText: "第1章" }).click();
+await A.waitForFunction(() => location.hash.startsWith("#w="), null, { timeout: 3000 });
+await A.locator(".frame-title", { hasText: "第1章" }).waitFor();
+ok("table of contents lists frames and jumps to them");
+const before = await A.evaluate(() => location.hash);
+const mm = await A.locator(".minimap").boundingBox();
+await A.mouse.click(mm.x + mm.width * 0.85, mm.y + mm.height * 0.85);
+await A.waitForFunction((h) => location.hash !== h, before, { timeout: 3000 });
+ok("the minimap moves the view");
+await shot(A, "m2-4-navigation");
 
 if (errors.length) {
   console.error("browser errors:\n" + errors.join("\n"));

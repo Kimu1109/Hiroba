@@ -147,7 +147,16 @@ function RichBody({ w, editing, onEditEnd }: { w: WidgetData; editing: boolean; 
     return (
       <div className="rich" style={{ fontSize }}>
         <Suspense fallback={<div className="rich text"><RichView fragment={fragment} /></div>}>
-          <RichEditor fragment={fragment} onDone={onEditEnd} onEdit={() => store.touch(w.id)} />
+          <RichEditor
+            fragment={fragment}
+            onDone={onEditEnd}
+            onEdit={() => store.touch(w.id)}
+            onHeight={(px) => {
+              // grow to fit the text (never shrink: a size set by hand is kept)
+              const cur = store.widgets.get(w.id);
+              if (cur && !cur.locked && px > cur.h + 1) store.update(w.id, { h: Math.ceil(px) });
+            }}
+          />
         </Suspense>
       </div>
     );

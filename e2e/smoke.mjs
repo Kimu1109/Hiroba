@@ -68,7 +68,7 @@ ok("created a board, renamed it and added a sticky");
 // rich text: markdown shortcuts and Ctrl+B in a text widget
 await owner.keyboard.press("t");
 await owner.mouse.click(420, 620);
-await owner.locator(".rich-edit .tiptap").waitFor();
+await owner.locator(".rich-edit .tiptap.ProseMirror-focused").waitFor();
 await owner.keyboard.type("# 見出し");
 await owner.keyboard.press("Enter");
 await owner.keyboard.type("本文と");
@@ -132,7 +132,7 @@ const textBox = await bob.locator(".w-text").boundingBox();
 await bob.touchscreen.tap(textBox.x + 20, textBox.y + textBox.height - 10);
 await bob.waitForTimeout(80);
 await bob.touchscreen.tap(textBox.x + 20, textBox.y + textBox.height - 10);
-await bob.locator(".rich-edit .tiptap").waitFor();
+await bob.locator(".rich-edit .tiptap.ProseMirror-focused").waitFor();
 await bob.keyboard.press("Control+End");
 await bob.keyboard.type("（追記）");
 await owner.locator(".w-text", { hasText: "（追記）" }).waitFor({ timeout: 5000 });
