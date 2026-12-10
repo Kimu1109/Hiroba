@@ -62,7 +62,10 @@ export interface WidgetData {
   parentId?: string;
   style: Record<string, string | number>;
   props: Record<string, unknown>;
+  /** plain text (sticky, shape, legacy text widgets) */
   text?: string;
+  /** rich text (text widgets): read-only XML view of the Y.XmlFragment */
+  rich?: string;
   v: number;
   createdBy: string;
   createdAt: number;
@@ -74,6 +77,8 @@ export const LIMITS = {
   maxCoord: 1e7,
   maxSize: 1e5,
   maxTextLength: 10_000,
+  /** XML of a rich text widget, markup included */
+  maxRichLength: 100_000,
   maxInkPoints: 20_000,
   maxWidgetsPerBoard: 20_000,
   /** Members may send large updates (imports, offline catch-up). */
@@ -110,6 +115,13 @@ export function createWidgetMap(data: Omit<WidgetData, "id">): Y.Map<unknown> {
       const t = new Y.Text();
       t.insert(0, String(v ?? ""));
       m.set("text", t);
+    } else if (k === "rich") {
+      // starts empty; the editor fills it (paragraph text given here becomes the first paragraph)
+      const f = new Y.XmlFragment();
+      const para = new Y.XmlElement("paragraph");
+      if (v) para.insert(0, [new Y.XmlText(String(v))]);
+      f.insert(0, [para]);
+      m.set("rich", f);
     } else if (v !== undefined) {
       m.set(k, v);
     }

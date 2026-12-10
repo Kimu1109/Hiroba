@@ -4,8 +4,9 @@
  * Ink is an SVG inside its own widget element, so it stacks (z-order) with
  * every other widget naturally.
  */
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, Suspense, useEffect, useMemo, useRef } from "react";
 import type { WidgetData } from "@hiroba/shared";
+import { RichEditor, RichView, useStore } from "./richtext.tsx";
 
 export interface WidgetViewProps {
   w: WidgetData;
@@ -56,7 +57,12 @@ function Body({ w, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: Om
         </div>
       );
     case "text":
-      return <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />;
+      // M1+: rich text; text widgets from M0 keep their plain text
+      return w.rich !== undefined ? (
+        <RichBody w={w} editing={editing} onEditEnd={onEditEnd} />
+      ) : (
+        <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
+      );
     case "shape": {
       const shape = (w.props.shape as string) ?? "rect";
       return (
@@ -120,6 +126,26 @@ function TextBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
   return (
     <div className="text" style={{ fontSize }}>
       {w.text}
+    </div>
+  );
+}
+
+function RichBody({ w, editing, onEditEnd }: { w: WidgetData; editing: boolean; onEditEnd(): void }) {
+  const store = useStore();
+  const fragment = store?.getRich(w.id);
+  if (!store || !fragment) return null;
+  const fontSize = (w.style.fontSize as number) ?? 18;
+  if (editing)
+    return (
+      <div className="rich" style={{ fontSize }}>
+        <Suspense fallback={<div className="rich text"><RichView fragment={fragment} /></div>}>
+          <RichEditor fragment={fragment} onDone={onEditEnd} onEdit={() => store.touch(w.id)} />
+        </Suspense>
+      </div>
+    );
+  return (
+    <div className="rich text" style={{ fontSize }}>
+      <RichView fragment={fragment} />
     </div>
   );
 }

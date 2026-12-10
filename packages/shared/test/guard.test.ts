@@ -163,4 +163,37 @@ describe("BoardGuard", () => {
     expect(getWidgetsMap(real).has("ok")).toBe(true);
     sameState();
   });
+
+  it("accepts rich-text edits by another editor without touching updatedBy", () => {
+    expect(edit(owner, (d) => getWidgetsMap(d).set("r1", createWidgetMap(widget("owner", { type: "text", text: undefined, rich: "hello" })))).ok).toBe(true);
+    const r = edit(editor, (d) => {
+      const frag = getWidgetsMap(d).get("r1")!.get("rich") as Y.XmlFragment;
+      const p = frag.get(0) as Y.XmlElement;
+      (p.get(0) as Y.XmlText).insert(5, " world", { bold: {} });
+    });
+    expect(r.ok).toBe(true);
+    expect(getWidgetsMap(real).get("r1")!.get("updatedBy")).toBe("owner");
+    expect((getWidgetsMap(real).get("r1")!.get("rich") as Y.XmlFragment).toString()).toContain("world");
+  });
+
+  it("still rejects setting updatedBy to someone else, and rich edits on locked widgets", () => {
+    edit(owner, (d) => getWidgetsMap(d).set("r2", createWidgetMap(widget("owner", { type: "text", text: undefined, rich: "x", locked: true }))));
+    expect(edit(editor, (d) => getWidgetsMap(d).get("own1")!.set("updatedBy", "owner2")).ok).toBe(false);
+    const r = edit(editor, (d) => {
+      const frag = getWidgetsMap(d).get("r2")!.get("rich") as Y.XmlFragment;
+      frag.insert(1, [new Y.XmlElement("paragraph")]);
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/locked/);
+  });
+
+  it("requires rich to be a Y.XmlFragment", () => {
+    const r = edit(editor, (d) => {
+      const m = createWidgetMap(widget("ed", { type: "text", text: undefined }));
+      m.set("rich", new Y.Text("not xml"));
+      getWidgetsMap(d).set("bad-rich", m);
+    });
+    expect(r.ok).toBe(false);
+    sameState();
+  });
 });

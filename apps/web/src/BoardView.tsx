@@ -15,6 +15,8 @@ import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
 import { UserMenu } from "./components/UserMenu.tsx";
+import { RichTools } from "./components/RichTools.tsx";
+import { useActiveEditor } from "./richtext.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -192,6 +194,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
 
   const selected = [...selection].map((id) => store.widgets.get(id)).filter(Boolean) as WidgetData[];
   const one = selected.length === 1 ? selected[0] : undefined;
+  const richEditor = useActiveEditor();
 
   const onPickTarget = (id: string) => {
     if (one?.type === "button") store.update(one.id, { props: { ...one.props, action: { kind: "jumpToWidget", widgetId: id } } });
@@ -338,6 +341,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
               ))}
             </div>
           )}
+          {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
           {one?.type === "frame" && (
             <label className="row">
               タイトル

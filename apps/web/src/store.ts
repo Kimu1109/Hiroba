@@ -215,6 +215,22 @@ export class BoardStore {
     }, LOCAL_ORIGIN);
   }
 
+  /** The live rich-text fragment of a text widget, if it has one. */
+  getRich(id: string): Y.XmlFragment | undefined {
+    const f = getWidgetsMap(this.doc).get(id)?.get("rich");
+    return f instanceof Y.XmlFragment ? f : undefined;
+  }
+
+  /** Mark a widget as edited by us (rich-text edits do not touch its keys). */
+  touch(id: string) {
+    const m = getWidgetsMap(this.doc).get(id);
+    if (!m || m.get("updatedBy") === this.userId) return;
+    this.doc.transact(() => {
+      m.set("updatedBy", this.userId);
+      m.set("updatedAt", Date.now());
+    }, LOCAL_ORIGIN);
+  }
+
   remove(ids: string[]) {
     const ymap = getWidgetsMap(this.doc);
     this.doc.transact(() => ids.forEach((id) => ymap.delete(id)), LOCAL_ORIGIN);

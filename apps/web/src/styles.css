@@ -41,6 +41,21 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
 .text { width: 100%; height: 100%; white-space: pre-wrap; word-break: break-word; line-height: 1.4; overflow: hidden; }
 .text-edit { width: 100%; height: 100%; border: none; outline: none; resize: none; background: transparent; padding: 0; line-height: 1.4; font-family: inherit; user-select: text; -webkit-user-select: text; }
 .w-text .text, .w-text .text-edit { padding: 4px; }
+.rich { width: 100%; height: 100%; overflow: hidden; line-height: 1.45; }
+.rich.text { white-space: normal; }
+.rich p, .rich h1, .rich h2, .rich h3, .rich ul, .rich ol, .rich blockquote, .rich pre { margin: 0 0 .35em; }
+.rich h1 { font-size: 1.6em; line-height: 1.2; }
+.rich h2 { font-size: 1.3em; line-height: 1.25; }
+.rich h3 { font-size: 1.1em; }
+.rich ul, .rich ol { padding-left: 1.3em; }
+.rich blockquote { border-left: 3px solid #cbd5e1; padding-left: .6em; color: #475569; }
+.rich code { background: rgba(15,23,42,.06); border-radius: 4px; padding: 0 .2em; font-size: .9em; }
+.rich pre { background: rgba(15,23,42,.06); border-radius: 6px; padding: .4em .6em; white-space: pre-wrap; }
+.rich a { color: var(--accent); }
+.rich-edit { width: 100%; height: 100%; padding: 4px; cursor: text; user-select: text; -webkit-user-select: text; }
+.rich-edit .tiptap, .rich-edit .ProseMirror { outline: none; min-height: 100%; }
+.w-text .rich.text { padding: 4px; }
+.rich-tools button { min-width: 34px; font-weight: 600; }
 .shape { width: 100%; height: 100%; border: 2px solid; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px; }
 .shape .text, .shape .text-edit { height: auto; text-align: center; }
 .shape-ellipse { border-radius: 50%; }

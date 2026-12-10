@@ -110,6 +110,8 @@ export class BoardGuard {
         if (raw !== undefined && !(raw instanceof Y.Map)) return done({ ok: false, reason: "widget must be a Y.Map" });
         if (raw instanceof Y.Map && raw.has("text") && !(raw.get("text") instanceof Y.Text) && typeof raw.get("text") !== "string")
           return done({ ok: false, reason: "text must be Y.Text" });
+        if (raw instanceof Y.Map && raw.has("rich") && !(raw.get("rich") instanceof Y.XmlFragment))
+          return done({ ok: false, reason: "rich must be Y.XmlFragment" });
         c.before = readWidget(getWidgetsMap(this.real), c.id);
         c.after = readWidget(shadowWidgets, c.id);
       }

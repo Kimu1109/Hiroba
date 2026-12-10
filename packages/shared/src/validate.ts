@@ -70,7 +70,9 @@ export function validateChange(change: Change, env: ValidationEnv): string | nul
   const schemaErr = checkWidgetSchema(after);
   if (schemaErr) return schemaErr;
   if (after.id !== change.id) return "id mismatch";
-  if (after.updatedBy !== actor.userId) return "updatedBy must be the actor";
+  // updatedBy may stay as it was (e.g. rich-text edits arrive as their own
+  // updates), but whoever sets it must set it to themselves
+  if ((!before || after.updatedBy !== before.updatedBy) && after.updatedBy !== actor.userId) return "updatedBy must be the actor";
 
   // Create
   if (!before) {

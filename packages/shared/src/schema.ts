@@ -45,6 +45,8 @@ export const widgetBaseSchema = z.object({
   style: z.record(z.string(), z.union([z.string().max(64), z.number().finite()])),
   props: z.record(z.string(), z.unknown()),
   text: z.string().max(LIMITS.maxTextLength).optional(),
+  /** rich text (text widgets): Y.XmlFragment serialised as XML by Yjs */
+  rich: z.string().max(LIMITS.maxRichLength).optional(),
   v: z.number().int().nonnegative(),
   createdBy: id,
   createdAt: z.number(),

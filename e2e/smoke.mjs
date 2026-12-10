@@ -62,6 +62,20 @@ await owner.keyboard.type("最初の付箋");
 await owner.mouse.click(1000, 700);
 ok("created a board, renamed it and added a sticky");
 
+// rich text: markdown shortcuts and Ctrl+B in a text widget
+await owner.keyboard.press("t");
+await owner.mouse.click(420, 620);
+await owner.locator(".rich-edit .tiptap").waitFor();
+await owner.keyboard.type("# 見出し");
+await owner.keyboard.press("Enter");
+await owner.keyboard.type("本文と");
+await owner.keyboard.press("Control+b");
+await owner.keyboard.type("太字");
+await owner.keyboard.press("Escape");
+await owner.locator(".w-text h1", { hasText: "見出し" }).waitFor();
+await owner.locator(".w-text strong", { hasText: "太字" }).waitFor();
+ok("wrote rich text (heading via '# ', bold via Ctrl+B)");
+
 const photo = await sharp({ create: { width: 900, height: 600, channels: 3, background: { r: 90, g: 150, b: 220 } } })
   .jpeg()
   .withMetadata({ exif: { IFD0: { Artist: "e2e" } } })
@@ -108,6 +122,19 @@ await bob.keyboard.type("スマホから");
 await bob.touchscreen.tap(vp.width * 0.2, vp.height * 0.15);
 await owner.locator(".w-sticky", { hasText: "スマホから" }).waitFor({ timeout: 5000 });
 ok("phone user's sticky appeared on the desktop");
+
+// bob sees the formatting and edits the owner's text widget (double tap)
+await bob.locator(".w-text h1", { hasText: "見出し" }).waitFor();
+const textBox = await bob.locator(".w-text").boundingBox();
+await bob.touchscreen.tap(textBox.x + 20, textBox.y + textBox.height - 10);
+await bob.waitForTimeout(80);
+await bob.touchscreen.tap(textBox.x + 20, textBox.y + textBox.height - 10);
+await bob.locator(".rich-edit .tiptap").waitFor();
+await bob.keyboard.press("Control+End");
+await bob.keyboard.type("（追記）");
+await owner.locator(".w-text", { hasText: "（追記）" }).waitFor({ timeout: 5000 });
+await bob.keyboard.press("Escape");
+ok("another member edited the rich text from the phone; the desktop sees it");
 // the overflow menu holds the other tools
 await bob.locator(".toolbar button", { hasText: "その他" }).tap();
 await bob.locator(".more-sheet").getByText("フレーム").waitFor();

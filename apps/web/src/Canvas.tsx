@@ -17,6 +17,7 @@ import type { JumpTarget, WidgetData, WidgetType } from "@hiroba/shared";
 import { Camera, cameraHash, parseHash } from "./camera.ts";
 import type { BoardStore, Rect } from "./store.ts";
 import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
+import { StoreContext } from "./richtext.tsx";
 
 export type Tool = "select" | "hand" | "pen" | WidgetType;
 
@@ -58,7 +59,7 @@ type Gesture =
 
 const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
   sticky: { w: 160, h: 160, style: { fill: "#fde68a" }, text: "" },
-  text: { w: 240, h: 60, style: { fontSize: 20 }, text: "" },
+  text: { w: 280, h: 120, style: { fontSize: 18 }, rich: "" },
   shape: { w: 160, h: 110, style: { fill: "#bfdbfe", stroke: "#334155" }, props: { shape: "rect" }, text: "" },
   frame: { w: 800, h: 500, props: { title: "新しいフレーム", showInToc: true }, style: {} },
   button: { w: 160, h: 48, props: { label: "ジャンプ", action: { kind: "jumpToPoint", x: 0, y: 0, zoom: 1 } } },
@@ -351,7 +352,7 @@ export function BoardCanvas(p: Props) {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest(".text-edit")) return;
+    if ((e.target as HTMLElement).closest(".text-edit, .rich-edit")) return;
     // stop the compat mousedown from moving focus (it would blur a text box we open below)
     e.preventDefault();
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
@@ -557,7 +558,7 @@ export function BoardCanvas(p: Props) {
   useEffect(() => {
     const el = viewportRef.current!;
     const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest(".text-edit")) return;
+      if ((e.target as HTMLElement).closest(".text-edit, .rich-edit")) return;
       e.preventDefault();
       const pt = local(e);
       if (e.ctrlKey || e.metaKey) camera.zoomAt(pt.x, pt.y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)));
@@ -702,6 +703,7 @@ export function BoardCanvas(p: Props) {
       onContextMenu={(e) => e.preventDefault()}
     >
       <canvas ref={canvasRef} className="lod" />
+      <StoreContext.Provider value={store}>
       <div ref={worldRef} className="world">
         {visible.map((w) => (
           <WidgetView
@@ -730,6 +732,7 @@ export function BoardCanvas(p: Props) {
           </div>
         ))}
       </div>
+      </StoreContext.Provider>
       {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
     </div>
   );
