@@ -93,4 +93,22 @@ describe("history", () => {
     const list = await owner.req("GET", `/api/boards/${boardId}/snapshots`);
     expect((await other.req("POST", `/api/boards/${ob}/snapshots/${list.json.snapshots[0].id}/restore`)).status).toBe(404);
   });
+
+  it("takes an automatic snapshot when an edited board is saved", async () => {
+    const id = (await owner.req("POST", "/api/boards", { title: "auto" })).json.board.id;
+    const c = owner.connect(id);
+    open.push(c);
+    await c.synced;
+    getWidgetsMap(c.doc).set("a", createWidgetMap(w(ownerId)));
+    // the board is saved ~2 s after the last edit; the first save also snapshots it
+    const t0 = Date.now();
+    let auto: { label: string | null }[] = [];
+    while (Date.now() - t0 < 8000) {
+      auto = (await owner.req("GET", `/api/boards/${id}/snapshots`)).json.snapshots;
+      if (auto.length) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    expect(auto).toHaveLength(1);
+    expect(auto[0]).toMatchObject({ label: null, widgetCount: 1, author: null });
+  });
 });
