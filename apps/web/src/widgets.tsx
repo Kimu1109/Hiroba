@@ -7,6 +7,8 @@
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
 import type { WidgetData } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
+import { ChatWidget } from "./components/ChatWidget.tsx";
+import { CalendarWidget } from "./components/CalendarWidget.tsx";
 
 export interface WidgetViewProps {
   w: WidgetData;
@@ -90,6 +92,12 @@ function Body({ w, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: Om
       );
     case "ink":
       return <Ink w={w} />;
+    case "chat":
+      return <ChatWidget w={w} />;
+    case "calendar":
+      return <CalendarWidget w={w} />;
+    case "connector":
+      return null; // drawn by the connector layer (connectors.tsx)
     default:
       return null;
   }
@@ -198,6 +206,10 @@ export function lodColor(w: WidgetData): string {
       return "#2563eb";
     case "text":
       return "rgba(30,41,59,0.25)";
+    case "chat":
+      return "#c7d2fe";
+    case "calendar":
+      return "#bae6fd";
     default:
       return (w.style.fill as string) ?? "#fde68a";
   }

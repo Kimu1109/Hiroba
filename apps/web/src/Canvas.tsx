@@ -18,6 +18,8 @@ import { Camera, cameraHash, parseHash } from "./camera.ts";
 import type { BoardStore, Rect } from "./store.ts";
 import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
 import { StoreContext } from "./richtext.tsx";
+import { ConnectorLayer, connectorBox, connectorPoints, type Pt } from "./connectors.tsx";
+import type { ConnectorEnd } from "@hiroba/shared";
 
 export type Tool = "select" | "hand" | "pen" | WidgetType;
 
@@ -55,10 +57,13 @@ type Gesture =
   | { kind: "drag"; sx: number; sy: number; origin: Map<string, { x: number; y: number }>; moved: boolean; widgetId: string; ctrl: boolean }
   | { kind: "marquee"; sx: number; sy: number; add: boolean }
   | { kind: "ink"; pts: number[] }
+  | { kind: "connect"; from: ConnectorEnd; start: Pt }
   | { kind: "resize"; id: string; sx: number; sy: number; ow: number; oh: number };
 
 const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
   sticky: { w: 160, h: 160, style: { fill: "#fde68a" }, text: "" },
+  chat: { w: 340, h: 420, props: { title: "チャット" } },
+  calendar: { w: 580, h: 480, props: { title: "カレンダー", view: "month" } },
   text: { w: 280, h: 120, style: { fontSize: 18 }, rich: "" },
   shape: { w: 160, h: 110, style: { fill: "#bfdbfe", stroke: "#334155" }, props: { shape: "rect" }, text: "" },
   frame: { w: 800, h: 500, props: { title: "新しいフレーム", showInToc: true }, style: {} },
@@ -76,6 +81,7 @@ export function BoardCanvas(p: Props) {
   const worldRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const inkRef = useRef<SVGPathElement>(null);
+  const connectRef = useRef<SVGPathElement>(null);
   const [visible, setVisible] = useState<WidgetData[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
@@ -136,7 +142,19 @@ export function BoardCanvas(p: Props) {
     if (s.mode !== "canvas") return;
     const z = camera.zoom;
     const items = store.query(camera.viewport());
+    ctx.strokeStyle = "rgba(51,65,85,0.6)";
+    ctx.lineWidth = 1;
+    for (const id of store.connectorIds) {
+      const c = store.widgets.get(id);
+      if (!c) continue;
+      const [a, b] = connectorPoints(c, store.widgets);
+      ctx.beginPath();
+      ctx.moveTo((a.x - camera.x) * z, (a.y - camera.y) * z);
+      ctx.lineTo((b.x - camera.x) * z, (b.y - camera.y) * z);
+      ctx.stroke();
+    }
     for (const w of items) {
+      if (w.type === "connector") continue;
       const x = (w.x - camera.x) * z;
       const y = (w.y - camera.y) * z;
       ctx.fillStyle = lodColor(w);
@@ -351,8 +369,18 @@ export function BoardCanvas(p: Props) {
     if (TEXT_TYPES.has(type)) setEditing(id);
   };
 
+  /** The topmost widget at a world point (frames last: they sit behind everything). */
+  const topWidgetAt = (x: number, y: number) => {
+    const hits = store.query({ x, y, w: 1, h: 1 }).filter((w) => w.type !== "connector" && x >= w.x && y >= w.y && x <= w.x + w.w && y <= w.y + w.h);
+    return hits.filter((w) => w.type !== "frame").at(-1) ?? hits.at(-1);
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest(".text-edit, .rich-edit")) return;
+    // React bubbles events from portals (e.g. a widget's dialog) through the
+    // component tree: ignore anything that is not actually inside the canvas
+    if (!viewportRef.current!.contains(e.target as Node)) return;
+    // editors and live widget areas (chat, calendar) handle their own input
+    if ((e.target as HTMLElement).closest(".text-edit, .rich-edit, .w-live")) return;
     // stop the compat mousedown from moving focus (it would blur a text box we open below)
     e.preventDefault();
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
@@ -391,6 +419,12 @@ export function BoardCanvas(p: Props) {
       if (w) s.gesture = { kind: "resize", id: w.id, sx: pt.x, sy: pt.y, ow: w.w, oh: w.h };
       return;
     }
+    if (tool === "connector" && canEdit && !viewMode) {
+      const hit = wid ? store.widgets.get(wid) : topWidgetAt(world.x, world.y);
+      const from: ConnectorEnd = hit && hit.type !== "connector" ? { id: hit.id, x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 } : { x: world.x, y: world.y };
+      s.gesture = { kind: "connect", from, start: { x: from.x, y: from.y } };
+      return;
+    }
     if (tool !== "select" && tool !== "pen" && canEdit && !viewMode) {
       createAt(tool, world.x, world.y);
       return;
@@ -411,7 +445,7 @@ export function BoardCanvas(p: Props) {
       if (canEdit && !viewMode)
         for (const id of sel) {
           const w = store.widgets.get(id);
-          if (w && !w.locked) origin.set(id, { x: w.x, y: w.y });
+          if (w && !w.locked && w.type !== "connector") origin.set(id, { x: w.x, y: w.y });
         }
       s.gesture = { kind: "drag", sx: pt.x, sy: pt.y, origin, moved: false, widgetId: wid, ctrl: e.ctrlKey || e.metaKey };
       return;
@@ -474,6 +508,11 @@ export function BoardCanvas(p: Props) {
         inkRef.current?.setAttribute("d", inkPath(g.pts));
         break;
       }
+      case "connect": {
+        const w = camera.toWorld(pt.x, pt.y);
+        connectRef.current?.setAttribute("d", `M${g.start.x} ${g.start.y} L${w.x} ${w.y}`);
+        break;
+      }
       case "resize": {
         const nw = Math.max(20, Math.round(g.ow + (pt.x - g.sx) / camera.zoom));
         const nh = Math.max(20, Math.round(g.oh + (pt.y - g.sy) / camera.zoom));
@@ -523,9 +562,26 @@ export function BoardCanvas(p: Props) {
         const sel = new Set(g.add ? pr.current.selection : []);
         for (const w of store.query({ x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y })) {
           const inside = w.x >= a.x && w.y >= a.y && w.x + w.w <= b.x && w.y + w.h <= b.y;
+          if (w.type === "connector") continue; // its box is only a hint
           if (w.type !== "frame" || inside) sel.add(w.id);
         }
         p.setSelection(sel);
+        break;
+      }
+      case "connect": {
+        connectRef.current?.setAttribute("d", "");
+        const w = camera.toWorld(pt.x, pt.y);
+        const hit = topWidgetAt(w.x, w.y);
+        const to: ConnectorEnd = hit && hit.id !== g.from.id ? { id: hit.id, x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 } : { x: w.x, y: w.y };
+        // a click without a drag (and without a second widget) creates nothing
+        if (!to.id && Math.hypot(w.x - g.start.x, w.y - g.start.y) * camera.zoom < 12) break;
+        const id = store.create({
+          type: "connector",
+          ...connectorBox(g.start, to),
+          props: { from: g.from, to, arrow: "end", color: "#334155", width: 2 },
+        });
+        p.setSelection(new Set([id]));
+        p.setTool("select");
         break;
       }
       case "ink": {
@@ -558,7 +614,8 @@ export function BoardCanvas(p: Props) {
   useEffect(() => {
     const el = viewportRef.current!;
     const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest(".text-edit, .rich-edit")) return;
+      // scroll inside chat / calendar instead of panning, unless zooming
+      if ((e.target as HTMLElement).closest(".text-edit, .rich-edit") || ((e.target as HTMLElement).closest(".w-scroll") && !e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       const pt = local(e);
       if (e.ctrlKey || e.metaKey) camera.zoomAt(pt.x, pt.y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)));
@@ -669,7 +726,7 @@ export function BoardCanvas(p: Props) {
         }
       }
       if (mod || e.altKey) return;
-      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame" };
+      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector" };
       const tool = tools[e.key.toLowerCase()];
       if (tool) P.setTool(tool);
     };
@@ -705,7 +762,7 @@ export function BoardCanvas(p: Props) {
       <canvas ref={canvasRef} className="lod" />
       <StoreContext.Provider value={store}>
       <div ref={worldRef} className="world">
-        {visible.map((w) => (
+        {visible.map((w) => w.type === "connector" ? null : (
           <WidgetView
             key={w.id}
             w={store.widgets.get(w.id) ?? w}
@@ -720,6 +777,10 @@ export function BoardCanvas(p: Props) {
         {single && p.canEdit && !p.viewMode && !single.locked && (
           <div className="handle" data-handle={single.id} style={{ transform: `translate(${single.x + single.w}px, ${single.y + single.h}px) scale(var(--iz))` }} />
         )}
+        <ConnectorLayer store={store} version={store.version} selection={p.selection} />
+        <svg className="ink-preview">
+          <path ref={connectRef} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
+        </svg>
         <svg className="ink-preview">
           <path ref={inkRef} fill="none" stroke="#1e293b" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
         </svg>

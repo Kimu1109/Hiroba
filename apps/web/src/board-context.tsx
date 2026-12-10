@@ -1,0 +1,25 @@
+/** What widgets with their own server data (chat, calendar) need to know about the open board. */
+import { createContext, useContext, useEffect } from "react";
+import type { BoardRole, User } from "./api.ts";
+import type { ServerEvent } from "./sync.ts";
+
+export interface BoardContextValue {
+  boardId: string;
+  role: BoardRole;
+  user: User | null;
+  /** false for the local /bench board (no server) */
+  online: boolean;
+  onEvent(fn: (e: ServerEvent) => void): () => void;
+}
+
+export const BoardContext = createContext<BoardContextValue | null>(null);
+
+export function useBoard(): BoardContextValue | null {
+  return useContext(BoardContext);
+}
+
+/** Run `fn` for server pushes (and reconnects) on this board. */
+export function useServerEvents(fn: (e: ServerEvent) => void, deps: unknown[]) {
+  const board = useBoard();
+  useEffect(() => board?.onEvent(fn), [board, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
+}

@@ -94,4 +94,51 @@ export const api = {
   },
 };
 
+export interface ChatMessage {
+  id: string;
+  userId: string | null;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  allDay: boolean;
+  note: string;
+}
+
+export interface Snapshot {
+  id: string;
+  label: string | null;
+  widgetCount: number;
+  createdAt: string;
+  author: string | null;
+}
+
+const enc = encodeURIComponent;
+export const boardApi = {
+  chat: (boardId: string, roomId: string, before?: string) =>
+    call<{ messages: ChatMessage[]; hasMore: boolean }>("GET", `/api/boards/${enc(boardId)}/chat/${enc(roomId)}?limit=50${before ? `&before=${enc(before)}` : ""}`),
+  postChat: (boardId: string, roomId: string, body: string) => call<{ message: ChatMessage }>("POST", `/api/boards/${enc(boardId)}/chat/${enc(roomId)}`, { body }),
+  deleteChat: (boardId: string, roomId: string, id: string) => call("DELETE", `/api/boards/${enc(boardId)}/chat/${enc(roomId)}/${enc(id)}`),
+
+  events: (boardId: string, calId: string, from: Date, to: Date) =>
+    call<{ events: CalendarEvent[] }>("GET", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events?from=${from.toISOString()}&to=${to.toISOString()}`),
+  saveEvent: (boardId: string, calId: string, e: Omit<CalendarEvent, "id">, id?: string) =>
+    id
+      ? call<{ event: CalendarEvent }>("PUT", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}`, e)
+      : call<{ event: CalendarEvent }>("POST", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events`, e),
+  deleteEvent: (boardId: string, calId: string, id: string) => call("DELETE", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}`),
+  icsUrl: (boardId: string, calId: string) => `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/export.ics`,
+
+  snapshots: (boardId: string) => call<{ snapshots: Snapshot[] }>("GET", `/api/boards/${enc(boardId)}/snapshots`),
+  saveSnapshot: (boardId: string, label: string) => call("POST", `/api/boards/${enc(boardId)}/snapshots`, { label }),
+  restore: (boardId: string, id: string) =>
+    call<{ restored: { removed: number; replaced: number; added: number } }>("POST", `/api/boards/${enc(boardId)}/snapshots/${enc(id)}/restore`),
+};
+
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

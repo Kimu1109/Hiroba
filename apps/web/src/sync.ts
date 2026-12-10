@@ -30,19 +30,33 @@ export interface SessionOptions {
 
 export const syncUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/sync`;
 
+/** A push message from the server (chat, calendar changes). */
+export interface ServerEvent {
+  type: string;
+  [k: string]: unknown;
+}
+
 export interface Session {
   doc: Y.Doc;
   store: BoardStore;
   provider: HocuspocusProvider | null;
+  /** Subscribe to server pushes; also called with {type: "synced"} after every (re)connect. */
+  onEvent(fn: (e: ServerEvent) => void): () => void;
   destroy(): void;
 }
 
 export function openSession(o: SessionOptions): Session {
   const doc = new Y.Doc();
+  const listeners = new Set<(e: ServerEvent) => void>();
+  const onEvent = (fn: (e: ServerEvent) => void) => {
+    listeners.add(fn);
+    return () => void listeners.delete(fn);
+  };
+  const emit = (e: ServerEvent) => listeners.forEach((l) => l(e));
   if (!o.serverUrl) {
     o.seed?.(doc);
     o.onStatus("local");
-    return { doc, store: new BoardStore(doc, o.userId), provider: null, destroy: () => doc.destroy() };
+    return { doc, store: new BoardStore(doc, o.userId), provider: null, onEvent, destroy: () => doc.destroy() };
   }
   o.onStatus("connecting");
   const provider = new HocuspocusProvider({
@@ -50,7 +64,10 @@ export function openSession(o: SessionOptions): Session {
     name: o.board,
     document: doc,
     token: "", // auth is the HttpOnly session cookie on the WebSocket request
-    onSynced: () => o.onStatus("synced"),
+    onSynced: () => {
+      o.onStatus("synced");
+      emit({ type: "synced" }); // widgets refetch what they may have missed while offline
+    },
     onDisconnect: () => o.onStatus("offline"),
     onClose: ({ event }) => {
       // a document-level close from the server keeps the socket open; report it
@@ -61,6 +78,7 @@ export function openSession(o: SessionOptions): Session {
       try {
         const m = JSON.parse(payload);
         if (m.type === "rejected") o.onRejected(String(m.reason));
+        else if (typeof m.type === "string") emit(m);
       } catch {
         /* ignore */
       }
@@ -71,6 +89,7 @@ export function openSession(o: SessionOptions): Session {
     doc,
     store,
     provider,
+    onEvent,
     destroy() {
       provider.destroy();
       doc.destroy();

@@ -40,6 +40,8 @@ export const LOCAL_ORIGIN = { source: "local-ui" };
 
 export class BoardStore {
   readonly widgets = new Map<string, WidgetData>();
+  /** Connectors are drawn in their own layer from live geometry, not culled by bounding box. */
+  readonly connectorIds = new Set<string>();
   private readonly entries = new Map<string, Entry>();
   private readonly tree = new RBush<Entry>();
   private readonly listeners = new Set<Listener>();
@@ -79,6 +81,7 @@ export class BoardStore {
       if (!(m instanceof Y.Map)) return;
       const w = widgetToJSON(id, m);
       this.widgets.set(id, w);
+      if (w.type === "connector") this.connectorIds.add(id);
       const e = toEntry(w);
       this.entries.set(id, e);
       items.push(e);
@@ -98,9 +101,11 @@ export class BoardStore {
         this.entries.delete(id);
       }
       const m = ymap.get(id);
+      this.connectorIds.delete(id);
       if (m instanceof Y.Map) {
         const w = widgetToJSON(id, m);
         this.widgets.set(id, w);
+        if (w.type === "connector") this.connectorIds.add(id);
         const e = toEntry(w);
         this.entries.set(id, e);
         this.tree.insert(e);
@@ -231,9 +236,17 @@ export class BoardStore {
     }, LOCAL_ORIGIN);
   }
 
+  /** Delete widgets, and the connectors attached to them. */
   remove(ids: string[]) {
     const ymap = getWidgetsMap(this.doc);
-    this.doc.transact(() => ids.forEach((id) => ymap.delete(id)), LOCAL_ORIGIN);
+    const gone = new Set(ids);
+    for (const cid of this.connectorIds) {
+      const c = this.widgets.get(cid);
+      const from = c?.props.from as { id?: string } | undefined;
+      const to = c?.props.to as { id?: string } | undefined;
+      if ((from?.id && gone.has(from.id)) || (to?.id && gone.has(to.id))) gone.add(cid);
+    }
+    this.doc.transact(() => gone.forEach((id) => ymap.delete(id)), LOCAL_ORIGIN);
   }
 
   bringToFront(ids: string[]) {

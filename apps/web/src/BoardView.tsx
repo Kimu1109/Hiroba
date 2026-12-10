@@ -17,6 +17,8 @@ import { ShareDialog } from "./components/ShareDialog.tsx";
 import { UserMenu } from "./components/UserMenu.tsx";
 import { RichTools } from "./components/RichTools.tsx";
 import { useActiveEditor } from "./richtext.tsx";
+import { HistoryDialog } from "./components/HistoryDialog.tsx";
+import { BoardContext, type BoardContextValue } from "./board-context.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -41,6 +43,9 @@ const TOOLS: ToolDef[] = [
   { t: "image", label: "画像", key: "I", icon: "🖼", phone: true },
   { t: "button", label: "ボタン", key: "B", icon: "⌖" },
   { t: "frame", label: "フレーム", key: "F", icon: "⬚" },
+  { t: "connector", label: "矢印", key: "L", icon: "↗" },
+  { t: "chat", label: "チャット", key: "M", icon: "💬" },
+  { t: "calendar", label: "カレンダー", key: "C", icon: "📅" },
 ];
 
 const SWATCHES = ["#fde68a", "#bbf7d0", "#bfdbfe", "#fecaca", "#e9d5ff", "#fed7aa", "#ffffff"];
@@ -111,6 +116,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
   const [pickTarget, setPickTarget] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
   const statsRef = useRef(stats);
   statsRef.current = stats;
@@ -195,6 +201,10 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
   const selected = [...selection].map((id) => store.widgets.get(id)).filter(Boolean) as WidgetData[];
   const one = selected.length === 1 ? selected[0] : undefined;
   const richEditor = useActiveEditor();
+  const boardCtx = useMemo<BoardContextValue>(
+    () => ({ boardId: board.id, role: board.role, user, online: !bench, onEvent: session.onEvent }),
+    [board.id, board.role, user, bench, session],
+  );
 
   const onPickTarget = (id: string) => {
     if (one?.type === "button") store.update(one.id, { props: { ...one.props, action: { kind: "jumpToWidget", widgetId: id } } });
@@ -202,6 +212,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
   };
 
   return (
+    <BoardContext.Provider value={boardCtx}>
     <div className="app">
       <BoardCanvas
         key={sessionKey}
@@ -246,6 +257,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
           <button className={`mode ${viewMode ? "on" : ""}`} onClick={() => setViewMode((v) => !v)} title="閲覧モードではボタンをクリックで実行できます">
             {viewMode ? "閲覧" : "編集"}
             <span className="long">モード</span>
+          </button>
+        )}
+        {!bench && user && canEdit && (
+          <button className="history-btn" onClick={() => setHistoryOpen(true)} title="履歴">
+            <span aria-hidden>🕘</span>
+            <span className="long">履歴</span>
           </button>
         )}
         {!bench && user && (
@@ -342,6 +359,28 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
             </div>
           )}
           {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
+          {one?.type === "connector" && (
+            <>
+              <div className="row">
+                {(["end", "both", "none"] as const).map((a) => (
+                  <button key={a} className={one.props.arrow === a ? "on" : ""} onClick={() => store.update(one.id, { props: { ...one.props, arrow: a } })}>
+                    {{ end: "→", both: "↔", none: "—" }[a]}
+                  </button>
+                ))}
+              </div>
+              <div className="row swatches">
+                {["#334155", "#2563eb", "#dc2626", "#16a34a", "#d97706"].map((c) => (
+                  <button key={c} style={{ background: c }} aria-label={c} onClick={() => store.update(one.id, { props: { ...one.props, color: c } })} />
+                ))}
+              </div>
+            </>
+          )}
+          {(one?.type === "chat" || one?.type === "calendar") && (
+            <label className="row">
+              タイトル
+              <input value={String(one.props.title ?? "")} maxLength={100} onChange={(e) => store.update(one.id, { props: { ...one.props, title: e.target.value } })} />
+            </label>
+          )}
           {one?.type === "frame" && (
             <label className="row">
               タイトル
@@ -386,6 +425,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
       {(bench || SHOW_HUD) && <Hud stats={stats} total={store.widgets.size} camera={camera} />}
 
       {shareOpen && <ShareDialog board={board} onClose={() => setShareOpen(false)} onBoardChange={onBoardChange} />}
+      {historyOpen && <HistoryDialog board={board} onClose={() => setHistoryOpen(false)} onRestored={(text) => setToast({ text })} />}
 
       {toast && (
         <div className={`toast${toast.error ? " error" : ""}`} role="status">
@@ -393,6 +433,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
         </div>
       )}
     </div>
+    </BoardContext.Provider>
   );
 }
 
