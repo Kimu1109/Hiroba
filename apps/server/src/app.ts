@@ -112,10 +112,14 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   // ---- web app ----
   const dist = config.webDist && existsSync(join(config.webDist, "index.html")) ? config.webDist : "";
   if (dist) {
-    await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: false, index: false });
+    // wildcard: look files up per request, so a rebuild while running is served correctly
+    await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: true, index: false });
+    // "/" is a directory to the static plugin (it would answer 403); it is the app's entry page
+    app.route({ method: ["GET", "HEAD"], url: "/", handler: (_req, reply) => reply.header("Cache-Control", "no-cache").sendFile("index.html") });
   }
   app.setNotFoundHandler((req, reply) => {
-    const isApp = (req.method === "GET" || req.method === "HEAD") && !/^\/(api|assets|sync|healthz)(\/|$)/.test(req.url);
+    // client-side routes get index.html; a missing script or API path is a real 404
+    const isApp = (req.method === "GET" || req.method === "HEAD") && !/^\/(api|assets|static|sync|healthz)(\/|$)/.test(req.url);
     if (dist && isApp) return reply.header("Cache-Control", "no-cache").sendFile("index.html");
     return reply.code(404).send({ error: "not_found" });
   });

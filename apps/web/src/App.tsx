@@ -23,7 +23,8 @@ function Routes() {
   const needsLogin = path === "/" || path === "/boards";
   useEffect(() => {
     if (loading) return;
-    if (config?.needsSetup && path !== "/signup") navigate("/signup", { replace: true });
+    // a fresh install sends the entry pages to "create the admin account" (not /bench, /b/..., /invite/...)
+    if (config?.needsSetup && (needsLogin || path === "/login")) navigate("/signup", { replace: true });
     else if (needsLogin && !user) navigate(`/login${path === "/" ? "" : `?next=${encodeURIComponent(path)}`}`, { replace: true });
     else if (path === "/" && user) navigate("/boards", { replace: true });
     else if ((path === "/login" || path === "/signup") && user) navigate("/boards", { replace: true });
