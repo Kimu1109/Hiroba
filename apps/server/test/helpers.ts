@@ -113,6 +113,7 @@ export class Client {
     const cookie = this.cookie;
     const rejections: string[] = [];
     const closes: string[] = [];
+    const events: { type: string; [k: string]: unknown }[] = []; // stateless pushes (chat, calendar)
     let authFailed = "";
     const Polyfill = class extends WS {
       constructor(u: string, p?: string | string[]) {
@@ -129,6 +130,7 @@ export class Client {
       onStateless: ({ payload }) => {
         const m = JSON.parse(payload);
         if (m.type === "rejected") rejections.push(m.reason);
+        else events.push(m);
       },
       onAuthenticationFailed: ({ reason }) => {
         authFailed = reason;
@@ -146,7 +148,7 @@ export class Client {
         socket.destroy();
       },
     };
-    return { doc, provider, synced, rejections, closes, authFailed: () => authFailed };
+    return { doc, provider, synced, rejections, closes, events, authFailed: () => authFailed };
   }
 }
 

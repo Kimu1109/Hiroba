@@ -11,7 +11,7 @@
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
 
-export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink"] as const;
+export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 
 export type Role = "owner" | "editor" | "viewer" | "guest";
@@ -41,6 +41,13 @@ export interface View {
   x: number;
   y: number;
   zoom: number;
+}
+
+/** A connector end: attached to a widget (follows it), or a free point. x/y is the last known position. */
+export interface ConnectorEnd {
+  id?: string;
+  x: number;
+  y: number;
 }
 
 export type JumpTarget =

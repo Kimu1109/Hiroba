@@ -21,6 +21,9 @@ import { createSync, type Sync } from "./sync.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
 import { assetRoutes } from "./routes/assets.ts";
+import { historyRoutes } from "./routes/history.ts";
+import { chatRoutes } from "./routes/chat.ts";
+import { calendarRoutes } from "./routes/calendar.ts";
 
 export interface HirobaServer {
   app: FastifyInstance;
@@ -108,6 +111,9 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   authRoutes(app, auth, config, db);
   boardRoutes(app, db, sync, config);
   assetRoutes(app, db, config);
+  historyRoutes(app, db, sync);
+  chatRoutes(app, db, sync);
+  calendarRoutes(app, db, sync);
 
   // ---- web app ----
   const dist = config.webDist && existsSync(join(config.webDist, "index.html")) ? config.webDist : "";

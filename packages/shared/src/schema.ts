@@ -14,6 +14,8 @@ const jumpTarget = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const connectorEnd = z.object({ id: id.optional(), x: coord, y: coord });
+
 const propsByType = {
   sticky: z.object({}).passthrough(),
   text: z.object({}).passthrough(),
@@ -24,6 +26,15 @@ const propsByType = {
   }),
   button: z.object({ label: z.string().max(200), action: jumpTarget }),
   frame: z.object({ title: z.string().max(200), showInToc: z.boolean() }),
+  connector: z.object({
+    from: connectorEnd,
+    to: connectorEnd,
+    arrow: z.enum(["none", "end", "both"]),
+    color: z.string().max(32),
+    width: z.number().positive().max(40),
+  }),
+  chat: z.object({ title: z.string().max(100) }),
+  calendar: z.object({ title: z.string().max(100), view: z.enum(["month", "week"]) }),
   ink: z.object({
     points: z.array(z.number().finite()).max(LIMITS.maxInkPoints * 2),
     color: z.string().max(32),

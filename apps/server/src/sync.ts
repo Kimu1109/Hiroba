@@ -7,9 +7,10 @@
  * - Every write is validated by BoardGuard against the board policy from the
  *   database before it reaches the document (see docs/M0-REPORT.md §4).
  */
-import { Hocuspocus, type Connection } from "@hocuspocus/server";
+import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { BoardGuard, type Actor, type BoardPolicy } from "@hiroba/shared";
+import { BoardGuard, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
+import { newId } from "./ids.ts";
 import type { Db } from "./db.ts";
 import type { Auth } from "./auth.ts";
 import { boardAccess, policyOf } from "./access.ts";
@@ -28,6 +29,10 @@ export interface SyncStats {
 }
 
 export const CLOSE_REJECTED = 4403;
+/** An automatic snapshot at most this often per board (while it is being edited). */
+export const AUTO_SNAPSHOT_MS = 10 * 60_000;
+/** Automatic snapshots kept per board (labelled ones are kept until deleted with the board). */
+export const AUTO_SNAPSHOTS_KEPT = 50;
 export const CLOSE_ACCESS_CHANGED = 4401;
 
 export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object) => void) {
@@ -47,8 +52,11 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     penalties.set(key, p);
   };
 
+  const lastAutoSnapshot = new Map<string, number>();
+
   async function store(boardId: string, doc: Y.Doc) {
     const state = Buffer.from(Y.encodeStateAsUpdate(doc));
+    await maybeAutoSnapshot(boardId, doc, state);
     await db.query(
       `INSERT INTO board_docs (board_id, state, updated_at) VALUES ($1, $2, now())
        ON CONFLICT (board_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`,
@@ -85,6 +93,13 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
 
     async afterLoadDocument({ document, documentName }) {
       guards.set(documentName, new BoardGuard(document));
+      // Changes made on the server (restore, future server-side edits) do not
+      // pass through beforeSync: mirror them into the shadow right away.
+      document.on("update", (update: Uint8Array, origin: unknown) => {
+        if (isTransactionOrigin(origin) && origin.source === "connection") return; // already in the shadow
+        const g = guards.get(documentName);
+        if (g) Y.applyUpdate(g.shadow, update);
+      });
     },
 
     async beforeSync({ type, payload, document, documentName, context, connection }) {
@@ -141,12 +156,77 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     if (policies.has(boardId)) policies.set(boardId, policy);
   }
 
+  // ---- history ----
+
+  async function maybeAutoSnapshot(boardId: string, doc: Y.Doc, state: Buffer) {
+    if (!lastAutoSnapshot.has(boardId)) {
+      const r = await db.one<{ t: Date | null }>("SELECT max(created_at) AS t FROM board_snapshots WHERE board_id = $1", [boardId]);
+      lastAutoSnapshot.set(boardId, r?.t ? r.t.getTime() : 0);
+    }
+    if (Date.now() - lastAutoSnapshot.get(boardId)! < AUTO_SNAPSHOT_MS) return;
+    lastAutoSnapshot.set(boardId, Date.now());
+    await saveSnapshot(boardId, state, getWidgetsMap(doc).size, null, null);
+    await db.query(
+      `DELETE FROM board_snapshots WHERE board_id = $1 AND created_by IS NULL AND label IS NULL AND id NOT IN (
+         SELECT id FROM board_snapshots WHERE board_id = $1 AND created_by IS NULL AND label IS NULL ORDER BY created_at DESC LIMIT $2)`,
+      [boardId, AUTO_SNAPSHOTS_KEPT],
+    );
+  }
+
+  async function saveSnapshot(boardId: string, state: Uint8Array, widgetCount: number, label: string | null, userId: string | null) {
+    const id = newId();
+    await db.query(
+      "INSERT INTO board_snapshots (id, board_id, state, widget_count, label, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+      [id, boardId, Buffer.from(state), widgetCount, label, userId],
+    );
+    return id;
+  }
+
+  /** The board's current state: the live document if open, else the stored one. */
+  async function currentState(boardId: string): Promise<Uint8Array> {
+    const live = hocuspocus.documents.get(boardId);
+    if (live) return Y.encodeStateAsUpdate(live);
+    const row = await db.one<{ state: Buffer }>("SELECT state FROM board_docs WHERE board_id = $1", [boardId]);
+    return row ? new Uint8Array(row.state) : Y.encodeStateAsUpdate(new Y.Doc());
+  }
+
+  async function snapshotNow(boardId: string, label: string | null, userId: string | null) {
+    const state = await currentState(boardId);
+    return saveSnapshot(boardId, state, getWidgetsMap(docFromState(state)).size, label, userId);
+  }
+
+  /**
+   * Restore a snapshot as a forward change that reaches every open client.
+   * The state before the restore is saved as a snapshot first, so a restore can be undone.
+   */
+  async function restore(boardId: string, snapshotId: string, userId: string) {
+    const snap = await db.one<{ state: Buffer }>("SELECT state FROM board_snapshots WHERE id = $1 AND board_id = $2", [snapshotId, boardId]);
+    if (!snap) return null;
+    const backupId = await snapshotNow(boardId, "復元前の状態", userId);
+    const source = docFromState(new Uint8Array(snap.state));
+    const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId }, userId } satisfies SyncContext);
+    let stats: ReturnType<typeof restoreInto> | null = null;
+    try {
+      await conn.transact((doc) => {
+        stats = restoreInto(doc, source);
+      });
+    } finally {
+      await conn.disconnect();
+    }
+    return { backupId, ...stats! };
+  }
+
   /** Persist every open board now (shutdown). */
   async function storeAll() {
     await Promise.all([...hocuspocus.documents].map(([name, doc]) => store(name, doc).catch(() => {})));
   }
 
-  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll };
+  /** Send a small JSON message to everyone who has the board open (chat, calendar refresh). */
+  function broadcast(boardId: string, message: object) {
+    hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
+  }
+
+  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast };
 }
 
 export type Sync = ReturnType<typeof createSync>;
