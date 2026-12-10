@@ -353,3 +353,19 @@ button.ghost { border-color: transparent; background: transparent; font-size: 20
 .reflow-item { position: relative; overflow: hidden; }
 .reflow .w-button { cursor: pointer; }
 .topbar button.on { background: var(--ink); color: #fff; }
+
+/* ---------- guests ---------- */
+.guest-chip { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+.guest-chip:disabled { opacity: 1; cursor: default; }
+.guest-hint {
+  position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; gap: 10px; align-items: center;
+  background: #fef9c3; color: #713f12; border-radius: 10px; padding: 6px 8px 6px 12px; font-size: 13px; box-shadow: var(--shadow); max-width: 92vw;
+}
+@media (max-width: 767px) { .guest-hint { top: 52px; font-size: 12px; } }
+
+@media (max-width: 767px) {
+  /* phone top bar: icons only, except the share button and the guest name */
+  .topbar .long { display: none; }
+  .topbar button, .topbar .button { padding: 0 8px; }
+  .guest-name { max-width: 22vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

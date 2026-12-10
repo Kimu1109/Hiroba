@@ -91,7 +91,10 @@ export function ChatWidget({ w }: { w: WidgetData }) {
     }
   };
 
-  const canDelete = (m: ChatMessage) => !!board?.user && (m.userId === board.user.id || board.role === "owner");
+  const meId = board?.user?.id ?? board?.guest?.id;
+  const canDelete = (m: ChatMessage) => !!meId && (m.userId === meId || board?.role === "owner");
+  // members post; guests post on public-edit boards when the owner allows it
+  const canPost = !!board?.user || (!!board?.guest && board.guestPolicy.canChat);
 
   return (
     <div className="chat">
@@ -109,7 +112,7 @@ export function ChatWidget({ w }: { w: WidgetData }) {
         )}
         {board?.online && messages.length === 0 && <p className="muted small">まだメッセージはありません</p>}
         {messages.map((m) => (
-          <div key={m.id} className={`chat-msg${m.userId && m.userId === board?.user?.id ? " mine" : ""}`}>
+          <div key={m.id} className={`chat-msg${m.userId && m.userId === meId ? " mine" : ""}`}>
             <div className="chat-meta">
               <strong>{m.author}</strong> <span className="muted">{time(m.createdAt)}</span>
               {canDelete(m) && (
@@ -129,7 +132,7 @@ export function ChatWidget({ w }: { w: WidgetData }) {
       </div>
       {error && <div className="error small chat-error">{error}</div>}
       {board?.online &&
-        (board.user ? (
+        (canPost ? (
           <div className="chat-input w-live">
             <textarea
               value={text}
@@ -152,7 +155,7 @@ export function ChatWidget({ w }: { w: WidgetData }) {
             </button>
           </div>
         ) : (
-          <div className="chat-input muted small">ログインすると書き込めます</div>
+          <div className="chat-input muted small">{board.guest ? "このボードではゲストはチャットできません" : "ログインすると書き込めます"}</div>
         ))}
     </div>
   );

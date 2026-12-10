@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { User } from "./auth.ts";
+import type { Guest } from "./guests.ts";
 
 export class HttpError extends Error {
   constructor(
@@ -33,6 +34,8 @@ export function requireUser(req: FastifyRequest): User {
 declare module "fastify" {
   interface FastifyRequest {
     user: User | null;
+    /** anonymous guest identity (only when not logged in) */
+    guest: Guest | null;
   }
 }
 

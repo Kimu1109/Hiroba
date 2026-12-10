@@ -1,0 +1,104 @@
+/**
+ * End-to-end check of M3 features in real browsers.
+ *
+ *   node e2e/m3.mjs [--url http://localhost:3000] [--shots dir]
+ *
+ * Needs a server whose first account it can create (fresh database) or one with
+ * ALLOW_SIGNUP=true.
+ */
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require("playwright");
+
+const arg = (k, d) => (process.argv.includes(`--${k}`) ? process.argv[process.argv.indexOf(`--${k}`) + 1] : d);
+const URL = arg("url", "http://localhost:3000");
+const SHOTS = arg("shots", "");
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const insecure = /^https:\/\/localhost/.test(URL) ? { ignoreHTTPSErrors: true } : {};
+let step = 0;
+const ok = (m) => console.log(`✓ ${++step}. ${m}`);
+const shot = (p, n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}.png` });
+const errors = [];
+const run = Date.now().toString(36);
+const browser = await chromium.launch();
+
+async function context(name, opts = { viewport: { width: 1400, height: 900 } }) {
+  const ctx = await browser.newContext({ ...insecure, ...opts });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && !/WebSocket|Failed to load resource|status of 4\d\d/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
+  const api = async (method, path, data) => {
+    const r = await ctx.request.fetch(URL + path, { method, headers: { "x-hiroba": "1" }, data, failOnStatusCode: false });
+    if (!r.ok()) throw new Error(`${method} ${path}: ${r.status()} ${await r.text()}`);
+    return r.json();
+  };
+  return { ctx, page, api };
+}
+
+// ---- owner sets up a public-edit board with a guest area ----
+const owner = await context("owner");
+await owner.api("POST", "/api/auth/signup", { email: `owner-${run}@example.com`, password: "correct horse battery", displayName: "Owner" });
+const { board } = await owner.api("POST", "/api/boards", { title: "みんなの広場" });
+const O = owner.page;
+await O.goto(`${URL}/b/${board.id}`);
+await O.waitForSelector(".status-synced");
+await O.keyboard.press("f");
+await O.mouse.click(700, 450);
+await O.locator(".inspector input").first().fill("ゲストのエリア");
+await O.getByRole("button", { name: "共有" }).click();
+await O.locator(".dialog select").first().selectOption("public-edit");
+await O.getByLabel("公開 URL").fill(`plaza-${run}`);
+await O.getByRole("button", { name: "公開する" }).click();
+await O.getByText("ゲスト (ログインしていない人) にできること").waitFor();
+await O.getByLabel("ボードに書き込む").check();
+await O.getByRole("button", { name: "選択中のフレームに限定" }).click();
+await O.getByText("書き込める場所:").locator("strong", { hasText: "ゲストのエリア" }).waitFor();
+await shot(O, "m3-1-guest-policy");
+await O.getByRole("dialog", { name: "共有" }).getByRole("button", { name: "閉じる" }).click();
+ok("owner opened the board to guests, limited to one frame");
+
+// ---- an anonymous visitor (phone) becomes a guest and writes ----
+const visitor = await context("guest", { ...devices["Pixel 7"] });
+const G = visitor.page;
+await G.goto(`${URL}/s/plaza-${run}`);
+await G.locator(".guest-chip").waitFor();
+const guestName = (await G.locator(".guest-chip").innerText()).replace("ゲスト: ", "").trim();
+await G.locator(".guest-hint", { hasText: "ゲストのエリア" }).waitFor();
+await G.getByRole("button", { name: "そこへ移動" }).click();
+await G.waitForTimeout(700);
+await G.locator(".toolbar button", { hasText: "付箋" }).tap();
+const vp = G.viewportSize();
+await G.touchscreen.tap(vp.width / 2, vp.height / 2);
+await G.locator(".w-sticky textarea").waitFor();
+await G.keyboard.type("ゲストより");
+await G.touchscreen.tap(30, vp.height * 0.3);
+await O.locator(".w-sticky", { hasText: "ゲストより" }).waitFor({ timeout: 5000 });
+ok(`an anonymous visitor became guest "${guestName}" and wrote inside the area`);
+await shot(G, "m3-2-guest-phone");
+
+// renaming shows up on the owner's screen (server-known name on cursors)
+G.on("dialog", (d) => d.accept("ゆうき"));
+await G.locator(".guest-chip").click();
+await G.locator(".guest-chip", { hasText: "ゆうき" }).waitFor();
+await G.touchscreen.tap(vp.width / 2, vp.height / 2 + 120);
+await O.locator(".cursor", { hasText: "ゆうき" }).waitFor({ timeout: 5000 });
+ok("the guest renamed themselves; others see the new name");
+
+// writing outside the area is refused by the server (client bypass simulated with the store)
+const before = await O.locator(".w-sticky").count();
+await G.evaluate(() => (location.hash = "#x=-6000&y=-6000&z=1"));
+await G.waitForTimeout(500);
+await G.locator(".toolbar button", { hasText: "付箋" }).tap();
+await G.touchscreen.tap(vp.width / 2, vp.height / 2);
+await G.locator(".toast", { hasText: "拒否" }).waitFor({ timeout: 5000 });
+await O.waitForTimeout(500);
+if ((await O.locator(".w-sticky").count()) !== before) throw new Error("a sticky outside the guest area reached the owner");
+ok("a sticky placed outside the guest area was refused by the server");
+
+if (errors.length) {
+  console.error("browser errors:\n" + errors.join("\n"));
+  process.exit(1);
+}
+console.log("all good");
+await browser.close();

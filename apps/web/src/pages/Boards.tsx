@@ -6,7 +6,8 @@ import { UserMenu } from "../components/UserMenu.tsx";
 import { Ico } from "../icons.tsx";
 import { IconPlus } from "@tabler/icons-react";
 
-const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者" } as const;
+const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者", guest: "ゲスト" } as const;
+const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
 
 export function BoardsPage() {
   const { user } = useAuth();
@@ -59,7 +60,7 @@ export function BoardsPage() {
                 <a className="board-card" {...linkProps(`/b/${b.id}`)}>
                   <span className="board-card-title">{b.title}</span>
                   <span className="board-card-meta">
-                    {roleLabel[b.role]} · {b.visibility === "link" ? "リンク共有" : "非公開"} · {new Date(b.updatedAt).toLocaleDateString()}
+                    {roleLabel[b.role]} · {visLabel[b.visibility]} · {new Date(b.updatedAt).toLocaleDateString()}
                   </span>
                 </a>
               </li>

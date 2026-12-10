@@ -2,7 +2,8 @@
 import { DEFAULT_GUEST_POLICY, type BoardPolicy, type GuestPolicy, type Visibility } from "@hiroba/shared";
 import type { Db } from "./db.ts";
 
-export type BoardRole = "owner" | "editor" | "viewer";
+/** guest: someone who is not a member of a public-edit board; what they may do comes from the guest policy */
+export type BoardRole = "owner" | "editor" | "viewer" | "guest";
 
 export interface BoardRow {
   id: string;
@@ -36,8 +37,9 @@ export async function boardAccess(db: Db, boardId: string, userId: string | null
   switch (board.visibility) {
     case "link":
     case "public-view":
-    case "public-edit": // guests editing arrives in M3; until then read-only
       return { board, role: "viewer" };
+    case "public-edit":
+      return { board, role: "guest" };
     case "team":
       return userId ? { board, role: "viewer" } : null;
     default:
@@ -45,7 +47,7 @@ export async function boardAccess(db: Db, boardId: string, userId: string | null
   }
 }
 
-export const ROLE_RANK: Record<BoardRole, number> = { viewer: 1, editor: 2, owner: 3 };
+export const ROLE_RANK: Record<BoardRole, number> = { viewer: 1, guest: 1, editor: 2, owner: 3 };
 export const atLeast = (role: BoardRole, min: BoardRole) => ROLE_RANK[role] >= ROLE_RANK[min];
 
 export function policyOf(board: BoardRow): BoardPolicy {

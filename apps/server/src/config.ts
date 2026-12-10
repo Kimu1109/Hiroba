@@ -18,6 +18,10 @@ export interface Config {
   /** Send cookies with the Secure flag (on whenever PUBLIC_URL is https). */
   secureCookies: boolean;
   log: boolean;
+  /** Secret for hashing IPs and encrypting stored credentials; generated and kept in the DB when empty. */
+  appSecret: string;
+  /** Words refused in guest display names (NG_WORDS, comma separated). */
+  ngWords: string[];
 }
 
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));
@@ -39,5 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     assetsUrl: (env.ASSETS_URL ?? "").replace(/\/$/, ""),
     secureCookies: bool(env.SECURE_COOKIES, publicUrl.startsWith("https://")),
     log: bool(env.LOG, true),
+    appSecret: env.APP_SECRET ?? "",
+    ngWords: (env.NG_WORDS ?? "").split(",").map((w) => w.trim().toLowerCase()).filter(Boolean),
   };
 }

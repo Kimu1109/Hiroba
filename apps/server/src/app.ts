@@ -18,6 +18,9 @@ import type { Config } from "./config.ts";
 import { Db } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { createSync, type Sync } from "./sync.ts";
+import { Secrets } from "./secrets.ts";
+import { Guests, GUEST_COOKIE, type Guest } from "./guests.ts";
+import { guestRoutes } from "./routes/guest.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
 import { assetRoutes } from "./routes/assets.ts";
@@ -30,6 +33,8 @@ export interface HirobaServer {
   app: FastifyInstance;
   db: Db;
   auth: Auth;
+  guests: Guests;
+  secrets: Secrets;
   sync: Sync;
   close(): Promise<void>;
 }
@@ -38,6 +43,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   const db = new Db(config.databaseUrl);
   const applied = await db.migrate();
   const auth = new Auth(db);
+  const secrets = await Secrets.load(db, config.appSecret);
+  const guests = new Guests(db, config.ngWords);
 
   const app = Fastify({
     logger: config.log ? { level: "info" } : false,
@@ -46,14 +53,18 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   });
   if (applied.length) app.log.info({ applied }, "database migrated");
 
-  const sync = createSync(db, auth, (msg, extra) => app.log.warn(extra ?? {}, msg));
+  const sync = createSync(db, auth, guests, secrets, (msg, extra) => app.log.warn(extra ?? {}, msg));
 
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1, fields: 2 } });
 
   app.decorateRequest("user", null);
+  app.decorateRequest("guest", null);
   app.addHook("onRequest", async (req) => {
-    req.user = req.url.startsWith("/api/") ? await auth.userFromToken(req.cookies[SESSION_COOKIE]) : null;
+    if (!req.url.startsWith("/api/")) return;
+    req.user = await auth.userFromToken(req.cookies[SESSION_COOKIE]);
+    // a guest identity only matters when not logged in
+    req.guest = req.user ? null : await guests.fromToken(req.cookies[GUEST_COOKIE]);
   });
 
   // CSRF: state-changing API calls must carry a custom header, which a
@@ -111,10 +122,11 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
 
   const pages = publicRoutes(app, db, sync, config);
   authRoutes(app, auth, config, db, async () => (await pages.topBoard())?.slug ?? null);
+  guestRoutes(app, guests, secrets, config);
   boardRoutes(app, db, sync, config);
   assetRoutes(app, db, config);
   historyRoutes(app, db, sync);
-  chatRoutes(app, db, sync);
+  chatRoutes(app, db, sync, secrets);
   calendarRoutes(app, db, sync);
 
   // ---- web app ----
@@ -160,6 +172,10 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   function attach(ws: WebSocket, req: IncomingMessage) {
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
+    // the client address for bans and lockouts (behind Caddy: the first X-Forwarded-For hop);
+    // set by us, never taken from the client as-is
+    const fwd = typeof req.headers["x-forwarded-for"] === "string" ? req.headers["x-forwarded-for"].split(",")[0]!.trim() : "";
+    headers.set("x-hiroba-ip", fwd || req.socket.remoteAddress || "unknown");
     const request = new Request(`http://localhost${req.url}`, { headers });
     const conn = sync.hocuspocus.handleConnection(ws as never, request);
     let alive = true;
@@ -187,6 +203,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     app,
     db,
     auth,
+    guests,
+    secrets,
     sync,
     async close() {
       clearInterval(purge);

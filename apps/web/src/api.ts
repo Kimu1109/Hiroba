@@ -1,5 +1,20 @@
 /** Typed client for the Hiroba REST API. */
-export type BoardRole = "owner" | "editor" | "viewer";
+export type BoardRole = "owner" | "editor" | "viewer" | "guest";
+
+/** What anonymous guests may do on a public-edit board (D16). */
+export interface GuestPolicy {
+  canEdit: boolean;
+  canChat: boolean;
+  canUploadImage: boolean;
+  canSetDisplayName: boolean;
+  editableFrameIds: string[];
+  canEditOthers: boolean;
+}
+
+export interface Guest {
+  id: string;
+  displayName: string;
+}
 
 export interface User {
   id: string;
@@ -20,8 +35,9 @@ export interface ServerConfig {
 export interface Board {
   id: string;
   title: string;
-  visibility: "private" | "link" | "public-view";
+  visibility: "private" | "team" | "link" | "public-view" | "public-edit";
   slug: string | null;
+  guestPolicy: GuestPolicy;
   ownerId: string;
   role: BoardRole;
   createdAt: string;
@@ -77,9 +93,11 @@ export const api = {
   boards: () => call<{ boards: Board[] }>("GET", "/api/boards"),
   createBoard: (title: string) => call<{ board: Board }>("POST", "/api/boards", { title }),
   board: (id: string) => call<{ board: Board }>("GET", `/api/boards/${id}`),
-  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"]; slug?: string | null }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
+  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"]; slug?: string | null; guestPolicy?: Partial<GuestPolicy> }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
   deleteBoard: (id: string) => call("DELETE", `/api/boards/${id}`),
 
+  ensureGuest: () => call<{ guest: Guest }>("POST", "/api/guest"),
+  renameGuest: (displayName: string) => call<{ guest: Guest }>("PATCH", "/api/guest", { displayName }),
   publicBoard: (slug: string) => call<{ board: Board }>("GET", `/api/public/${encodeURIComponent(slug)}`),
   adminSettings: () => call<{ topBoardId: string | null }>("GET", "/api/admin/settings"),
   setTopBoard: (topBoardId: string | null) => call<{ topBoardId: string | null }>("PUT", "/api/admin/settings", { topBoardId }),

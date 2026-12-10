@@ -10,7 +10,7 @@ import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
 import { runScenario } from "./scenarios.ts";
-import { api, errorMessage, type Board, type User } from "./api.ts";
+import { api, errorMessage, type Board, type Guest, type User } from "./api.ts";
 import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
@@ -50,6 +50,7 @@ import {
   IconStackBack,
   IconStackFront,
   IconTrash,
+  IconUser,
   IconZoomScan,
 } from "@tabler/icons-react";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
@@ -93,13 +94,17 @@ export interface BoardViewProps {
   onBoardChange(b: Board): void;
   /** The server closed or refused the board; the page re-checks access. */
   onAccessLost(reason: string): void;
-  /** Visitor view of a public page (/s/<slug> or the top page): read-only, no editing chrome. */
+  /** Visitor view of a public page (/s/<slug> or the top page): no editing chrome (guests may still edit public-edit boards). */
   publicMode?: boolean;
+  /** Anonymous guest identity on a public-edit board. */
+  guest?: Guest | null;
+  onGuestChange?(g: Guest): void;
 }
 
-export function BoardView({ board, user, bench, onBoardChange, onAccessLost, publicMode }: BoardViewProps) {
+export function BoardView({ board, user, bench, onBoardChange, onAccessLost, publicMode, guest, onGuestChange }: BoardViewProps) {
   const { config } = useAuth();
-  const userId = user?.id ?? "anonymous";
+  // the id written into createdBy / updatedBy: the server checks it is ours
+  const userId = user?.id ?? guest?.id ?? "anonymous";
   const [sessionKey, setSessionKey] = useState(0);
   const [status, setStatus] = useState<SyncStatus>("connecting");
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
@@ -127,10 +132,10 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   useEffect(() => () => session.destroy(), [session]);
 
   useEffect(() => {
-    const name = user?.displayName ?? "ゲスト";
+    const name = user?.displayName ?? guest?.displayName ?? "ゲスト";
     const color = COLORS[[...userId].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % COLORS.length];
     session.provider?.awareness?.setLocalStateField("user", { name, color });
-  }, [session, user, userId]);
+  }, [session, user, userId, guest]);
 
   useEffect(() => {
     if (!toast) return;
@@ -148,9 +153,14 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [tool, setTool] = useState<Tool>("select");
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const isMemberEditor = board.role === "owner" || board.role === "editor";
-  const canEdit = isMemberEditor && !publicMode;
-  // public pages on phones open as a vertical article of frames (D17)
-  const [reflow, setReflow] = useState(() => !!publicMode && window.innerWidth < 768);
+  const isGuest = board.role === "guest";
+  const policy = board.guestPolicy;
+  // guests edit public-edit boards when the owner allows it, once they have an identity
+  const canEdit = isGuest ? policy.canEdit && !!(user || guest) : isMemberEditor && !publicMode;
+  const canAddImages = !isGuest || policy.canUploadImage;
+  const tools = TOOLS.filter((x) => x.t !== "image" || canAddImages);
+  // public pages on phones open as a vertical article of frames (D17), unless the visitor came to write
+  const [reflow, setReflow] = useState(() => !!publicMode && window.innerWidth < 768 && !canEdit);
   const [viewMode, setViewMode] = useState(!canEdit);
   const [pickTarget, setPickTarget] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -252,8 +262,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const one = selected.length === 1 ? selected[0] : undefined;
   const richEditor = useActiveEditor();
   const boardCtx = useMemo<BoardContextValue>(
-    () => ({ boardId: board.id, role: board.role, user, online: !bench, onEvent: session.onEvent }),
-    [board.id, board.role, user, bench, session],
+    () => ({ boardId: board.id, role: board.role, user, guest: guest ?? null, guestPolicy: board.guestPolicy, online: !bench, onEvent: session.onEvent }),
+    [board.id, board.role, user, guest, board.guestPolicy, bench, session],
   );
 
   const onPickTarget = (id: string) => {
@@ -284,7 +294,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         apiRef={apiRef}
         onStats={setStats}
         assetsUrl={config?.assetsUrl ?? ""}
-        onFiles={canEdit && !viewMode ? insertImages : undefined}
+        onFiles={canEdit && !viewMode && canAddImages ? insertImages : undefined}
       />
       <input
         ref={fileRef}
@@ -307,9 +317,14 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         {!publicMode && <span className={`status status-${status}`}>{statusLabel(status)}</span>}
         <span className="spacer" />
         {publicMode && (
-          <button className={reflow ? "on" : ""} onClick={() => setReflow((r) => !r)} title="フレームを縦に並べて読む / キャンバスで見る">
+          <button
+            className={reflow ? "on" : ""}
+            onClick={() => setReflow((r) => !r)}
+            aria-label={reflow ? "キャンバスで見る" : "記事で読む"}
+            title="フレームを縦に並べて読む / キャンバスで見る"
+          >
             <Ico icon={reflow ? IconLayoutBoard : IconArticle} />
-            {reflow ? "キャンバスで見る" : "記事で読む"}
+            <span className="long">{reflow ? "キャンバスで見る" : "記事で読む"}</span>
           </button>
         )}
         {publicMode && isMemberEditor && (
@@ -324,12 +339,39 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             ボード一覧
           </a>
         )}
+        {guest && !user && (
+          <button
+            className="guest-chip"
+            title={policy.canSetDisplayName ? "表示名を変える" : "このボードでは表示名を変えられません"}
+            disabled={!policy.canSetDisplayName}
+            onClick={async () => {
+              const name = prompt("ほかの人に表示される名前", guest.displayName);
+              if (!name || name === guest.displayName) return;
+              try {
+                onGuestChange?.((await api.renameGuest(name)).guest);
+              } catch (e) {
+                setToast({ text: errorMessage(e), error: true });
+              }
+            }}
+          >
+            <Ico icon={IconUser} />
+            <span className="guest-name">
+              <span className="long">ゲスト: </span>
+              {guest.displayName}
+            </span>
+          </button>
+        )}
         {canEdit && (
-          <button className={`mode ${viewMode ? "on" : ""}`} onClick={() => setViewMode((v) => !v)} title="閲覧モードではボタンをクリックで実行できます">
+          <button
+            className={`mode ${viewMode ? "on" : ""}`}
+            onClick={() => setViewMode((v) => !v)}
+            aria-label={viewMode ? "閲覧モード" : "編集モード"}
+            title="閲覧モードではボタンをクリックで実行できます"
+          >
             <Ico icon={viewMode ? IconEye : IconEdit} />
-            <span>
+            <span className="long">
               {viewMode ? "閲覧" : "編集"}
-              <span className="long">モード</span>
+              モード
             </span>
           </button>
         )}
@@ -346,17 +388,17 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           </button>
         )}
         {!bench && !user && (
-          <a className="button" {...linkProps(`/login?next=${encodeURIComponent(location.pathname)}`)}>
+          <a className="button" aria-label="ログイン" {...linkProps(`/login?next=${encodeURIComponent(location.pathname)}`)}>
             <Ico icon={IconLogin} />
-            ログイン
+            <span className="long">ログイン</span>
           </a>
         )}
         {user && <UserMenu />}
       </header>
 
-      {canEdit && !viewMode && (
+      {canEdit && !viewMode && !reflow && (
         <nav className="toolbar" aria-label="ツール">
-          {TOOLS.map((x) => (
+          {tools.map((x) => (
             <button
               key={x.t}
               className={`${tool === x.t ? "on" : ""}${x.phone ? "" : " desktop-only"}`}
@@ -380,9 +422,17 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           </button>
         </nav>
       )}
+      {isGuest && canEdit && !viewMode && policy.editableFrameIds.length > 0 && (
+        <div className="guest-hint" role="note">
+          <span>
+            書き込めるのは「{policy.editableFrameIds.map((id) => (store.widgets.get(id)?.props.title as string) || "指定の枠").join("」「")}」の中だけです
+          </span>
+          <button onClick={() => apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: policy.editableFrameIds[0]! })}>そこへ移動</button>
+        </div>
+      )}
       {moreOpen && canEdit && !viewMode && (
         <div className="more-sheet" role="menu">
-          {TOOLS.filter((x) => !x.phone).map((x) => (
+          {tools.filter((x) => !x.phone).map((x) => (
             <button key={x.t} className={tool === x.t ? "on" : ""} onClick={() => pickTool(x.t)} role="menuitem">
               <Ico icon={x.icon} className="icon" /> {x.label}
             </button>
@@ -516,6 +566,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               <Ico icon={IconStackBack} />
               背面へ
             </button>
+            {!isGuest && (
             <button
               disabled={selected.every((w) => w.locked) && board.role !== "owner"}
               title={selected.every((w) => w.locked) && board.role !== "owner" ? "ロック解除はオーナーのみ" : undefined}
@@ -527,6 +578,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               <Ico icon={selected.every((w) => w.locked) ? IconLockOpen : IconLock} />
               {selected.every((w) => w.locked) ? "ロック解除" : "ロック"}
             </button>
+            )}
             <button
               className="danger"
               onClick={() => {
@@ -543,7 +595,15 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
 
       {(bench || SHOW_HUD) && <Hud stats={stats} total={store.widgets.size} camera={camera} />}
 
-      {shareOpen && <ShareDialog board={board} onClose={() => setShareOpen(false)} onBoardChange={onBoardChange} />}
+      {shareOpen && (
+        <ShareDialog
+          board={board}
+          selectedFrameIds={selected.filter((w) => w.type === "frame").map((w) => w.id)}
+          frameTitle={(id) => (store.widgets.get(id)?.props.title as string) || "無題のフレーム"}
+          onClose={() => setShareOpen(false)}
+          onBoardChange={onBoardChange}
+        />
+      )}
       {historyOpen && <HistoryDialog board={board} onClose={() => setHistoryOpen(false)} onRestored={(text) => setToast({ text })} />}
 
       {toast && (

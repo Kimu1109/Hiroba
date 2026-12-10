@@ -142,4 +142,118 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "0003_m3",
+    sql: `
+      -- anonymous guests on public-edit boards; id_hash = sha256 of the cookie token
+      CREATE TABLE guests (
+        id           text PRIMARY KEY,
+        token_hash   text NOT NULL UNIQUE,
+        display_name text NOT NULL,
+        ip_hash      text,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        last_seen_at timestamptz NOT NULL DEFAULT now()
+      );
+
+      -- who changed which widgets (coalesced), for "revert everything X did"
+      CREATE TABLE board_changes (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        actor_key  text NOT NULL,          -- "u:<user id>" or "g:<guest id>"
+        actor_name text NOT NULL,
+        ip_hash    text,
+        widget_id  text NOT NULL,
+        created    boolean NOT NULL,       -- the actor created this widget
+        first_at   timestamptz NOT NULL DEFAULT now(),
+        last_at    timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (board_id, actor_key, widget_id)
+      );
+      CREATE INDEX board_changes_recent ON board_changes(board_id, last_at DESC);
+
+      -- bans: per board, or instance-wide when board_id is null
+      CREATE TABLE bans (
+        id           text PRIMARY KEY,
+        board_id     text REFERENCES boards(id) ON DELETE CASCADE,
+        subject_type text NOT NULL CHECK (subject_type IN ('user', 'guest', 'ip')),
+        subject      text NOT NULL,        -- user id, guest id, or ip hash
+        label        text NOT NULL,        -- display name at the time, for the list
+        reason       text NOT NULL DEFAULT '',
+        created_by   text REFERENCES users(id) ON DELETE SET NULL,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        until        timestamptz           -- null = until lifted
+      );
+      CREATE INDEX bans_lookup ON bans(subject_type, subject);
+
+      CREATE TABLE reports (
+        id            text PRIMARY KEY,
+        board_id      text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id     text,
+        message_id    text,
+        reporter_key  text NOT NULL,
+        reporter_name text NOT NULL,
+        reason        text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+        status        text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dismissed')),
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        resolved_by   text REFERENCES users(id) ON DELETE SET NULL,
+        resolved_at   timestamptz
+      );
+      CREATE INDEX reports_open ON reports(status, created_at DESC);
+
+      ALTER TABLE users ADD COLUMN disabled_at timestamptz;
+      ALTER TABLE chat_messages ADD COLUMN guest_id text REFERENCES guests(id) ON DELETE SET NULL;
+
+      CREATE TABLE password_resets (
+        token_hash text PRIMARY KEY,
+        user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_by text REFERENCES users(id) ON DELETE SET NULL,
+        expires_at timestamptz NOT NULL,
+        used_at    timestamptz
+      );
+
+      -- external logins (OpenID Connect)
+      CREATE TABLE user_identities (
+        provider   text NOT NULL,
+        subject    text NOT NULL,
+        user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email      text,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (provider, subject)
+      );
+
+      -- short-lived state for OAuth / OIDC redirects
+      CREATE TABLE oauth_states (
+        state         text PRIMARY KEY,
+        kind          text NOT NULL,
+        data          jsonb NOT NULL,
+        code_verifier text NOT NULL,
+        expires_at    timestamptz NOT NULL
+      );
+
+      -- external calendars connected to a calendar widget (D6, D9)
+      CREATE TABLE calendar_links (
+        id              text PRIMARY KEY,
+        board_id        text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        calendar_id     text NOT NULL,
+        provider        text NOT NULL CHECK (provider IN ('google', 'caldav')),
+        account_user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        display_name    text NOT NULL,
+        credentials_enc bytea NOT NULL,     -- AES-GCM with the instance secret
+        remote_id       text NOT NULL,      -- Google calendar id, or CalDAV collection URL
+        sync_token      text,
+        privacy_mode    text NOT NULL DEFAULT 'full' CHECK (privacy_mode IN ('full', 'title', 'busy')),
+        status          text NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'error', 'disconnected')),
+        error           text,
+        last_synced_at  timestamptz,
+        created_at      timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX calendar_links_cal ON calendar_links(board_id, calendar_id);
+
+      ALTER TABLE calendar_events
+        ADD COLUMN link_id text REFERENCES calendar_links(id) ON DELETE SET NULL,
+        ADD COLUMN external_id text,
+        ADD COLUMN external_etag text,
+        ADD COLUMN external_updated_at timestamptz,
+        ADD COLUMN dirty boolean NOT NULL DEFAULT false;   -- changed here, not yet pushed
+      CREATE UNIQUE INDEX calendar_events_external ON calendar_events(link_id, external_id) WHERE external_id IS NOT NULL;
+    `,
+  },
 ];

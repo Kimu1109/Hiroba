@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, errorMessage, type Board } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { BoardView } from "../BoardView.tsx";
+import { useGuest } from "../guest.ts";
 import { linkProps } from "../router.ts";
 
 export function BoardPage({ id }: { id: string }) {
@@ -9,6 +10,7 @@ export function BoardPage({ id }: { id: string }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
   const [generation, setGeneration] = useState(0);
+  const { guest, ready, setGuest } = useGuest(board, user);
 
   const load = useCallback(async () => {
     try {
@@ -49,12 +51,26 @@ export function BoardPage({ id }: { id: string }) {
     );
   }
   if (!board) return <main className="auth-page"><p className="muted">読み込み中…</p></main>;
-  return <BoardView key={`${board.id}:${board.role}:${generation}`} board={board} user={user} onBoardChange={setBoard} onAccessLost={onAccessLost} />;
+  if (!ready) return <main className="auth-page"><p className="muted">読み込み中…</p></main>;
+  return (
+    <BoardView
+      key={`${board.id}:${board.role}:${guest?.id ?? ""}:${generation}`}
+      board={board}
+      user={user}
+      guest={guest}
+      onGuestChange={(g) => {
+        setGuest(g);
+        setGeneration((n) => n + 1); // reconnect so others see the new name
+      }}
+      onBoardChange={setBoard}
+      onAccessLost={onAccessLost}
+    />
+  );
 }
 
 /** /bench?n=5000 — a generated local board for performance checks (no server). */
 export function BenchPage() {
   const n = Number(new URLSearchParams(location.search).get("n") ?? 5000);
-  const board: Board = { id: "bench", title: `bench ${n}`, visibility: "private", slug: null, ownerId: "bench", role: "owner", createdAt: "", updatedAt: "" };
+  const board: Board = { id: "bench", title: `bench ${n}`, visibility: "private", slug: null, guestPolicy: { canEdit: false, canChat: false, canUploadImage: false, canSetDisplayName: false, editableFrameIds: [], canEditOthers: false }, ownerId: "bench", role: "owner", createdAt: "", updatedAt: "" };
   return <BoardView board={board} user={null} bench={n} onBoardChange={() => {}} onAccessLost={() => {}} />;
 }

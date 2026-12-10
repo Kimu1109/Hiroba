@@ -1,13 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage, type Board, type Invite, type Member } from "../api.ts";
+import { api, errorMessage, type Board, type GuestPolicy, type Invite, type Member } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
 import { IconX } from "@tabler/icons-react";
 
-const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者" } as const;
+const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者", guest: "ゲスト" } as const;
 
-export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; onClose(): void; onBoardChange(b: Board): void }) {
+const VISIBILITY: [Board["visibility"], string][] = [
+  ["private", "メンバーのみ (非公開)"],
+  ["team", "このサイトにログインしている全員が閲覧できる"],
+  ["link", "リンクを知っている全員が閲覧できる"],
+  ["public-view", "公開ページ (誰でも閲覧でき、検索エンジンにも載る)"],
+  ["public-edit", "公開ページ・誰でも書き込める (ゲスト歓迎)"],
+];
+const isPublicVis = (v: Board["visibility"]) => v === "public-view" || v === "public-edit";
+
+export function ShareDialog({
+  board,
+  onClose,
+  onBoardChange,
+  selectedFrameIds = [],
+  frameTitle = (id) => id,
+}: {
+  board: Board;
+  onClose(): void;
+  onBoardChange(b: Board): void;
+  /** frames selected on the board (to limit where guests may write) */
+  selectedFrameIds?: string[];
+  frameTitle?(id: string): string;
+}) {
   const { user } = useAuth();
   const isOwner = board.role === "owner";
   const [members, setMembers] = useState<Member[]>([]);
@@ -16,7 +38,19 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
   const [copied, setCopied] = useState("");
   const [error, setError] = useState("");
   const boardUrl = `${location.origin}/b/${board.id}`;
-  const [wantPublic, setWantPublic] = useState(false);
+  const [wantPublic, setWantPublic] = useState<Board["visibility"] | null>(null);
+  // optimistic: the checkbox flips at once; on failure the server's state comes back
+  const setPolicy = async (patch: Partial<GuestPolicy>) => {
+    setError("");
+    const before = board;
+    onBoardChange({ ...board, guestPolicy: { ...board.guestPolicy, ...patch } });
+    try {
+      onBoardChange((await api.updateBoard(board.id, { guestPolicy: patch })).board);
+    } catch (err) {
+      onBoardChange(before);
+      setError(errorMessage(err));
+    }
+  };
   const [slug, setSlug] = useState(board.slug ?? suggestSlug(board.title, board.id));
   const [isTop, setIsTop] = useState(false);
   useEffect(() => {
@@ -65,13 +99,13 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
           <h3>このボードを見られる人</h3>
           {isOwner ? (
             <select
-              value={wantPublic ? "public-view" : board.visibility}
+              value={wantPublic ?? board.visibility}
               onChange={async (e) => {
                 const v = e.target.value as Board["visibility"];
                 setError("");
                 // a public page needs a URL first: ask for it below
-                if (v === "public-view" && !board.slug) return setWantPublic(true);
-                setWantPublic(false);
+                if (isPublicVis(v) && !board.slug) return setWantPublic(v);
+                setWantPublic(null);
                 try {
                   onBoardChange((await api.updateBoard(board.id, { visibility: v })).board);
                 } catch (err) {
@@ -79,22 +113,25 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
                 }
               }}
             >
-              <option value="private">メンバーのみ (非公開)</option>
-              <option value="link">リンクを知っている全員が閲覧できる</option>
-              <option value="public-view">公開ページ (誰でも閲覧でき、検索エンジンにも載る)</option>
+              {VISIBILITY.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
             </select>
           ) : (
-            <p>{{ private: "メンバーのみ", link: "リンクを知っている全員が閲覧できます", "public-view": "公開ページです" }[board.visibility]}</p>
+            <p>{VISIBILITY.find(([v]) => v === board.visibility)?.[1]}</p>
           )}
-          {isOwner && (wantPublic || board.visibility === "public-view") && (
+          {isOwner && (wantPublic || isPublicVis(board.visibility)) && (
             <form
               className="slug-row"
               onSubmit={async (e) => {
                 e.preventDefault();
                 setError("");
                 try {
-                  onBoardChange((await api.updateBoard(board.id, { visibility: "public-view", slug })).board);
-                  setWantPublic(false);
+                  const visibility = wantPublic ?? board.visibility;
+                  onBoardChange((await api.updateBoard(board.id, { visibility, slug })).board);
+                  setWantPublic(null);
                 } catch (err) {
                   setError(errorMessage(err));
                 }
@@ -102,18 +139,18 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
             >
               <span className="muted small">{location.origin}/s/</span>
               <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="my-page" required maxLength={64} aria-label="公開 URL" />
-              <button className="primary" disabled={!slug || (slug === board.slug && board.visibility === "public-view")}>
-                {board.visibility === "public-view" ? "URL を変更" : "公開する"}
+              <button className="primary" disabled={!slug || (slug === board.slug && !wantPublic)}>
+                {wantPublic ? "公開する" : "URL を変更"}
               </button>
             </form>
           )}
-          {board.visibility === "public-view" && board.slug && (
+          {isPublicVis(board.visibility) && board.slug && (
             <div className="copy-row">
               <input readOnly value={`${location.origin}/s/${board.slug}`} onFocus={(e) => e.target.select()} aria-label="公開ページの URL" />
               <button onClick={() => copy(`${location.origin}/s/${board.slug}`, "public")}>{copied === "public" ? "コピーしました" : "公開 URL をコピー"}</button>
             </div>
           )}
-          {user?.isAdmin && board.visibility === "public-view" && (
+          {user?.isAdmin && isPublicVis(board.visibility) && (
             <label className="row small">
               <input
                 type="checkbox"
@@ -135,6 +172,41 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
           </div>
           {board.visibility === "private" && <p className="small muted">非公開のボードは、メンバー以外がこのリンクを開いても見られません。</p>}
         </section>
+
+        {isOwner && board.visibility === "public-edit" && (
+          <section>
+            <h3>ゲスト (ログインしていない人) にできること</h3>
+            {(
+              [
+                ["canEdit", "ボードに書き込む"],
+                ["canChat", "チャットに書き込む"],
+                ["canUploadImage", "画像を追加する"],
+                ["canSetDisplayName", "表示名を自分で決める"],
+                ["canEditOthers", "ほかの人の書き込みを動かす・消す"],
+              ] as const
+            ).map(([k, label]) => (
+              <label key={k} className="row">
+                <input type="checkbox" checked={board.guestPolicy[k]} onChange={(e) => setPolicy({ [k]: e.target.checked })} />
+                {label}
+              </label>
+            ))}
+            <p className="small">
+              書き込める場所:{" "}
+              <strong>
+                {board.guestPolicy.editableFrameIds.length ? board.guestPolicy.editableFrameIds.map(frameTitle).join("、") : "ボード全体"}
+              </strong>
+            </p>
+            <div className="row">
+              <button disabled={!selectedFrameIds.length} onClick={() => setPolicy({ editableFrameIds: selectedFrameIds })} title="ボードでフレームを選んでから押してください">
+                選択中のフレームに限定
+              </button>
+              <button disabled={!board.guestPolicy.editableFrameIds.length} onClick={() => setPolicy({ editableFrameIds: [] })}>
+                ボード全体にする
+              </button>
+            </div>
+            <p className="small muted">変更すると、つながっているゲストはいったん切断され、新しい設定で入り直します。</p>
+          </section>
+        )}
 
         {isOwner && (
           <section>

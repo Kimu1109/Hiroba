@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, errorMessage, type Board } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { BoardView } from "../BoardView.tsx";
+import { useGuest } from "../guest.ts";
 import { linkProps } from "../router.ts";
 
 /** A public page: /s/<slug>, or the instance's top page at "/". */
@@ -9,6 +10,8 @@ export function PublicPage({ slug }: { slug: string }) {
   const { user } = useAuth();
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const { guest, ready, setGuest } = useGuest(board, user);
 
   useEffect(() => {
     api.publicBoard(slug).then(
@@ -27,11 +30,25 @@ export function PublicPage({ slug }: { slug: string }) {
         </div>
       </main>
     );
-  if (!board)
+  if (!board || !ready)
     return (
       <main className="auth-page">
         <p className="muted">読み込み中…</p>
       </main>
     );
-  return <BoardView board={board} user={user} publicMode onBoardChange={setBoard} onAccessLost={() => location.reload()} />;
+  return (
+    <BoardView
+      key={`${guest?.id ?? ""}:${generation}`}
+      board={board}
+      user={user}
+      guest={guest}
+      onGuestChange={(g) => {
+        setGuest(g);
+        setGeneration((n) => n + 1);
+      }}
+      publicMode
+      onBoardChange={setBoard}
+      onAccessLost={() => location.reload()}
+    />
+  );
 }

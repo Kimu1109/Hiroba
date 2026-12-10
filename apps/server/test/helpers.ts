@@ -42,6 +42,8 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     assetsUrl: "",
     secureCookies: false,
     log: false,
+    appSecret: "test-secret",
+    ngWords: ["ngword"],
     ...over,
   };
   const t: TestServer = {
@@ -148,7 +150,7 @@ export class Client {
         socket.destroy();
       },
     };
-    return { doc, provider, synced, rejections, closes, events, authFailed: () => authFailed };
+    return { doc, provider, providerInner: inner, synced, rejections, closes, events, authFailed: () => authFailed };
   }
 }
 

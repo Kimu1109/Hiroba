@@ -11,14 +11,22 @@ import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/se
 import * as Y from "yjs";
 import { BoardGuard, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
 import { newId } from "./ids.ts";
+import type { Guests } from "./guests.ts";
+import type { Secrets } from "./secrets.ts";
 import type { Db } from "./db.ts";
 import type { Auth } from "./auth.ts";
 import { boardAccess, policyOf } from "./access.ts";
 
 export interface SyncContext {
   actor: Actor;
-  /** null for anonymous viewers of link-shared boards */
+  /** null for anonymous viewers and guests */
   userId: string | null;
+  guestId: string | null;
+  /** "u:<id>" / "g:<id>" / "anon" — who to attribute changes, penalties and bans to */
+  actorKey: string;
+  /** shown to others (cursor labels); taken from the server, not from the client */
+  displayName: string;
+  ipHash: string;
 }
 
 export interface SyncStats {
@@ -35,7 +43,10 @@ export const AUTO_SNAPSHOT_MS = 10 * 60_000;
 export const AUTO_SNAPSHOTS_KEPT = 50;
 export const CLOSE_ACCESS_CHANGED = 4401;
 
-export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object) => void) {
+/** Updates a connection may send per second (a drag sends one per frame). */
+const UPDATE_RATE = { member: 120, guest: 40 };
+
+export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets, log: (msg: string, extra?: object) => void) {
   const guards = new Map<string, BoardGuard>();
   const policies = new Map<string, BoardPolicy>();
   const stats: SyncStats = { accepted: 0, rejected: 0, checkMicros: [], lastRejections: [] };
@@ -45,12 +56,60 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
   // happen); then the user is locked out for 2s, 4s, 8s ... up to 5 min.
   // TODO(M3): also key by client IP once anonymous guests can edit.
   const penalties = new Map<string, { count: number; until: number }>();
-  const penalize = (key: string) => {
-    const p = penalties.get(key) ?? { count: 0, until: 0 };
-    p.count++;
-    if (p.count >= 2) p.until = Date.now() + Math.min(300_000, 1000 * 2 ** (p.count - 1));
-    penalties.set(key, p);
+  // Keyed by actor; for guests also by IP hash, so a guest cannot escape by
+  // clearing cookies. Members are not locked out by IP: an office or a home
+  // shares one address, and members are accountable through their account.
+  const penalize = (...keys: string[]) => {
+    for (const key of keys) {
+      const p = penalties.get(key) ?? { count: 0, until: 0 };
+      p.count++;
+      if (p.count >= 2) p.until = Date.now() + Math.min(300_000, 1000 * 2 ** (p.count - 1));
+      penalties.set(key, p);
+    }
   };
+  const coolingDown = (...keys: string[]) => keys.some((k) => (penalties.get(k)?.until ?? 0) > Date.now());
+
+  // per-connection update budget (token bucket)
+  const buckets = new WeakMap<object, { tokens: number; at: number }>();
+  const takeUpdate = (conn: object, perSecond: number) => {
+    const now = Date.now();
+    const b = buckets.get(conn) ?? { tokens: perSecond * 2, at: now };
+    b.tokens = Math.min(perSecond * 2, b.tokens + ((now - b.at) / 1000) * perSecond);
+    b.at = now;
+    buckets.set(conn, b);
+    if (b.tokens < 1) return false;
+    b.tokens--;
+    return true;
+  };
+
+  // change log (who touched which widget), written in batches
+  const pendingChanges = new Map<string, { board: string; ctx: SyncContext; widget: string; created: boolean }>();
+  const flushChanges = async () => {
+    const batch = [...pendingChanges.values()];
+    pendingChanges.clear();
+    for (const c of batch) {
+      await db
+        .query(
+          `INSERT INTO board_changes (board_id, actor_key, actor_name, ip_hash, widget_id, created) VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (board_id, actor_key, widget_id) DO UPDATE SET last_at = now(), actor_name = EXCLUDED.actor_name, ip_hash = EXCLUDED.ip_hash`,
+          [c.board, c.ctx.actorKey, c.ctx.displayName, c.ctx.ipHash, c.widget, c.created],
+        )
+        .catch(() => {}); // the board may have been deleted meanwhile
+    }
+  };
+  const changeTimer = setInterval(() => void flushChanges(), 2000);
+  changeTimer.unref();
+
+  /** Is this person banned from the board (or the whole instance)? */
+  async function isBanned(boardId: string, ctx: Pick<SyncContext, "userId" | "guestId" | "ipHash">) {
+    const r = await db.one(
+      `SELECT 1 FROM bans WHERE (board_id = $1 OR board_id IS NULL) AND (until IS NULL OR until > now())
+          AND ((subject_type = 'user' AND subject = $2) OR (subject_type = 'guest' AND subject = $3) OR (subject_type = 'ip' AND subject = $4))
+        LIMIT 1`,
+      [boardId, ctx.userId ?? "", ctx.guestId ?? "", ctx.ipHash],
+    );
+    return !!r;
+  }
 
   const lastAutoSnapshot = new Map<string, number>();
 
@@ -73,17 +132,38 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     maxDebounce: 10_000,
 
     async onAuthenticate({ documentName, requestHeaders, connectionConfig }) {
-      const user = await auth.userFromCookieHeader(requestHeaders.get("cookie"));
-      const p = user && penalties.get(user.id);
-      if (p && p.until > Date.now()) throw new Error("cooling down after rejected updates");
+      const cookie = requestHeaders.get("cookie");
+      const user = await auth.userFromCookieHeader(cookie);
+      const guest = user ? null : await guests.fromCookieHeader(cookie);
+      const ipHash = secrets.ipHash(requestHeaders.get("x-hiroba-ip") ?? "unknown");
+      const actorKey = user ? `u:${user.id}` : guest ? `g:${guest.id}` : "anon";
+      if (coolingDown(actorKey, ...(user ? [] : [`ip:${ipHash}`]))) throw new Error("cooling down after rejected updates");
       const access = await boardAccess(db, documentName, user?.id ?? null);
       if (!access) throw new Error("no access");
-      if (access.role === "viewer") connectionConfig.readOnly = true;
-      policies.set(documentName, policyOf(access.board));
-      return {
-        actor: { role: access.role, userId: user?.id ?? "anonymous" },
+      const ctx: SyncContext = {
+        actor: { role: access.role, userId: user?.id ?? guest?.id ?? "anonymous" },
         userId: user?.id ?? null,
-      } satisfies SyncContext;
+        guestId: guest?.id ?? null,
+        actorKey,
+        displayName: user?.displayName ?? guest?.displayName ?? "閲覧者",
+        ipHash,
+      };
+      if (access.role !== "owner" && (await isBanned(documentName, ctx))) throw new Error("banned");
+      const policy = policyOf(access.board);
+      // guests write only when the owner allows it, and only with an identity (login or guest cookie)
+      const guestCanWrite = access.role === "guest" && policy.guestPolicy.canEdit && actorKey !== "anon";
+      if (access.role === "viewer" || (access.role === "guest" && !guestCanWrite)) connectionConfig.readOnly = true;
+      policies.set(documentName, policy);
+      if (guest) void guests.touch(guest.id, ipHash);
+      return ctx;
+    },
+
+    // Cursor labels come from the server: nobody can show up as someone else.
+    async beforeHandleAwareness({ states, context }) {
+      if (!context) return;
+      for (const st of states.values()) {
+        if (st.user && typeof st.user === "object") st.user = { ...st.user, name: context.displayName };
+      }
     },
 
     async onLoadDocument({ document, documentName }) {
@@ -105,6 +185,13 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     async beforeSync({ type, payload, document, documentName, context, connection }) {
       // 0 = SyncStep1 (a state vector, no content). 1 = SyncStep2, 2 = Update.
       if (type === 0 || connection.readOnly) return;
+      const isGuest = context.actor.role === "guest";
+      if (!takeUpdate(connection, isGuest ? UPDATE_RATE.guest : UPDATE_RATE.member)) {
+        stats.rejected++;
+        penalize(context.actorKey, ...(context.userId ? [] : [`ip:${context.ipHash}`]));
+        connection.sendStateless(JSON.stringify({ type: "rejected", reason: "too many updates" }));
+        throw Object.assign(new Error("rejected: too many updates"), { code: CLOSE_REJECTED, reason: "rejected" });
+      }
       const guard = guards.get(documentName);
       const policy = policies.get(documentName);
       if (!guard || !policy) throw new Error("board not loaded");
@@ -116,11 +203,16 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
         stats.lastRejections.unshift({ board: documentName, user: context.actor.userId, reason: r.reason, at: Date.now() });
         stats.lastRejections.length = Math.min(stats.lastRejections.length, 50);
         log("update rejected", { board: documentName, user: context.actor.userId, reason: r.reason });
-        penalize(context.actor.userId);
+        penalize(context.actorKey, ...(context.userId ? [] : [`ip:${context.ipHash}`]));
         connection.sendStateless(JSON.stringify({ type: "rejected", reason: r.reason }));
         throw Object.assign(new Error(`rejected: ${r.reason}`), { code: CLOSE_REJECTED, reason: "rejected" });
       }
       stats.accepted++;
+      for (const c of r.changes) {
+        if (c.kind !== "widget") continue;
+        const key = `${documentName}|${context.actorKey}|${c.id}`;
+        if (!pendingChanges.has(key)) pendingChanges.set(key, { board: documentName, ctx: context, widget: c.id, created: !c.before });
+      }
       // Apply now, synchronously, so the real doc and the shadow never diverge.
       // Hocuspocus applies the same bytes right after; Yjs treats that as a no-op.
       Y.applyUpdate(document, payload, { source: "connection", connection });
@@ -204,7 +296,7 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     if (!snap) return null;
     const backupId = await snapshotNow(boardId, "復元前の状態", userId);
     const source = docFromState(new Uint8Array(snap.state));
-    const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId }, userId } satisfies SyncContext);
+    const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId }, userId, guestId: null, actorKey: `u:${userId}`, displayName: "", ipHash: "" } satisfies SyncContext);
     let stats: ReturnType<typeof restoreInto> | null = null;
     try {
       await conn.transact((doc) => {
@@ -218,6 +310,8 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
 
   /** Persist every open board now (shutdown). */
   async function storeAll() {
+    clearInterval(changeTimer);
+    await flushChanges();
     await Promise.all([...hocuspocus.documents].map(([name, doc]) => store(name, doc).catch(() => {})));
   }
 
@@ -226,7 +320,7 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState };
+  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned };
 }
 
 export type Sync = ReturnType<typeof createSync>;

@@ -71,7 +71,8 @@ export function openSession(o: SessionOptions): Session {
     onDisconnect: () => o.onStatus("offline"),
     onClose: ({ event }) => {
       // a document-level close from the server keeps the socket open; report it
-      if (event.code === 1000 && event.reason) o.onClosed?.(event.reason);
+      // ("rejected" is handled by its own message: the session reopens itself)
+      if (event.code === 1000 && event.reason && event.reason !== "rejected") o.onClosed?.(event.reason);
     },
     onAuthenticationFailed: ({ reason }) => o.onAuthFailed?.(reason),
     onStateless: ({ payload }) => {

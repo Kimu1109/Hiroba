@@ -366,7 +366,14 @@ export function BoardCanvas(p: Props) {
     const id = store.create({ type, x: Math.round(wx - w / 2), y: Math.round(wy - h / 2), w, h, ...d } as WidgetData);
     p.setSelection(new Set([id]));
     p.setTool("select");
-    if (TEXT_TYPES.has(type)) setEditing(id);
+    if (TEXT_TYPES.has(type)) {
+      // text is not editable in the low-zoom canvas view: zoom in on the new widget first
+      if (camera.zoom < Math.max(pr.current.lodZoom, 0.6)) {
+        camera.stopAnimation();
+        camera.set(camera.centeredOn(wx, wy, 1));
+      }
+      setEditing(id);
+    }
   };
 
   /** The topmost widget at a world point (frames last: they sit behind everything). */
@@ -387,6 +394,8 @@ export function BoardCanvas(p: Props) {
     viewportRef.current!.setPointerCapture(e.pointerId);
     const pt = local(e);
     s.pointers.set(e.pointerId, pt);
+    // share where we are on press too: touch input sends no hover moves
+    pr.current.awareness?.setLocalStateField("cursor", camera.toWorld(pt.x, pt.y));
     camera.stopAnimation();
 
     if (s.pointers.size === 2) {

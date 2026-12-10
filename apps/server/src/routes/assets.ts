@@ -18,8 +18,8 @@ import sharp, { type Metadata } from "sharp";
 import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
-import { atLeast, boardAccess } from "../access.ts";
-import { fail, parse, requireUser } from "../http.ts";
+import { atLeast, boardAccess, policyOf } from "../access.ts";
+import { fail, parse } from "../http.ts";
 import { sha256 } from "../ids.ts";
 
 const ALLOWED = new Set(["jpeg", "png", "webp", "gif", "avif"]);
@@ -33,10 +33,13 @@ export function assetRoutes(app: FastifyInstance, db: Db, config: Config) {
   const dirOf = (hash: string) => join(root, hash.slice(0, 2), hash);
 
   app.post("/api/assets", async (req) => {
-    const user = requireUser(req);
+    if (!req.user && !req.guest) fail(401, "login_required");
+    const user = req.user;
     const { board } = parse(z.object({ board: z.string().min(1).max(64) }), req.query);
-    const a = await boardAccess(db, board, user.id);
-    if (!a || !atLeast(a.role, "editor")) fail(403, "forbidden", "このボードに画像を追加する権限がありません");
+    const a = await boardAccess(db, board, user?.id ?? null);
+    const gp = a && policyOf(a.board).guestPolicy;
+    const guestMay = a?.role === "guest" && gp!.canEdit && gp!.canUploadImage;
+    if (!a || !(atLeast(a.role, "editor") || guestMay)) fail(403, "forbidden", "このボードに画像を追加する権限がありません");
 
     const file = await req.file();
     if (!file) fail(400, "no_file");
@@ -54,7 +57,7 @@ export function assetRoutes(app: FastifyInstance, db: Db, config: Config) {
       ({ width, height } = r);
       await db.query(
         `INSERT INTO assets (hash, mime, size, width, height, uploaded_by) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (hash) DO NOTHING`,
-        [hash, r.mime, buf.length, width, height, user.id],
+        [hash, r.mime, buf.length, width, height, user?.id ?? null],
       );
     }
     await db.query("INSERT INTO board_assets (board_id, hash) VALUES ($1, $2) ON CONFLICT DO NOTHING", [board, hash]);

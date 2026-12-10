@@ -8,8 +8,19 @@ import { fail, parse, requireUser } from "../http.ts";
 import { newId, newToken, sha256 } from "../ids.ts";
 
 const title = z.string().trim().min(1).max(120);
-// private / link (M1), public-view (M2: a public page at /s/<slug>); team and public-edit arrive in M3
-const visibility = z.enum(["private", "link", "public-view"]);
+// private / link (M1); public-view (M2, a public page at /s/<slug>);
+// team: every logged-in user of the instance can view; public-edit: a public page anyone may edit as a guest (M3)
+const visibility = z.enum(["private", "team", "link", "public-view", "public-edit"]);
+const guestPolicy = z
+  .object({
+    canEdit: z.boolean(),
+    canChat: z.boolean(),
+    canUploadImage: z.boolean(),
+    canSetDisplayName: z.boolean(),
+    editableFrameIds: z.array(z.string().min(1).max(64)).max(50),
+    canEditOthers: z.boolean(),
+  })
+  .partial();
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const slug = z.string().trim().toLowerCase().regex(SLUG_RE, "英小文字・数字・ハイフン (先頭と末尾は英数字) で 64 文字まで");
 const memberRole = z.enum(["editor", "viewer"]);
@@ -20,6 +31,7 @@ export const boardJson = (b: BoardRow, role: BoardRole) => ({
   title: b.title,
   visibility: b.visibility,
   slug: b.slug,
+  guestPolicy: policyOf(b).guestPolicy,
   ownerId: b.owner_id,
   role,
   createdAt: b.created_at,
@@ -62,25 +74,32 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
   app.patch("/api/boards/:id", async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
-    const body = parse(z.object({ title: title.optional(), visibility: visibility.optional(), slug: slug.nullable().optional() }), req.body);
-    const a = await access(id, user.id, body.visibility || body.slug !== undefined ? "owner" : "editor");
+    const body = parse(
+      z.object({ title: title.optional(), visibility: visibility.optional(), slug: slug.nullable().optional(), guestPolicy: guestPolicy.optional() }),
+      req.body,
+    );
+    const ownerOnly = body.visibility || body.slug !== undefined || body.guestPolicy;
+    const a = await access(id, user.id, ownerOnly ? "owner" : "editor");
     const nextVisibility = body.visibility ?? a.board.visibility;
     const nextSlug = body.slug !== undefined ? body.slug : a.board.slug;
-    if (nextVisibility === "public-view" && !nextSlug) fail(400, "slug_required", "公開ページにするには URL (スラッグ) を決めてください");
+    if ((nextVisibility === "public-view" || nextVisibility === "public-edit") && !nextSlug)
+      fail(400, "slug_required", "公開ページにするには URL (スラッグ) を決めてください");
+    const nextPolicy = body.guestPolicy ? { ...policyOf(a.board).guestPolicy, ...body.guestPolicy } : null;
     let b: BoardRow | undefined;
     try {
       [b] = await db.query<BoardRow>(
-        `UPDATE boards SET title = COALESCE($2, title), visibility = $3, slug = $4, updated_at = now() WHERE id = $1 RETURNING *`,
-        [id, body.title ?? null, nextVisibility, nextSlug],
+        `UPDATE boards SET title = COALESCE($2, title), visibility = $3, slug = $4, guest_policy = COALESCE($5, guest_policy), updated_at = now()
+          WHERE id = $1 RETURNING *`,
+        [id, body.title ?? null, nextVisibility, nextSlug, nextPolicy ? JSON.stringify(nextPolicy) : null],
       );
     } catch (e) {
       if ((e as { code?: string }).code === "23505") fail(409, "slug_taken", "この URL はほかのボードで使われています");
       throw e;
     }
-    if (body.visibility && body.visibility !== a.board.visibility) {
+    if ((body.visibility && body.visibility !== a.board.visibility) || nextPolicy) {
       sync.setPolicy(id, policyOf(b!));
-      // re-authorise everyone who only had access through the old visibility
-      sync.closeConnections(id, (ctx) => ctx.actor.role === "viewer");
+      // re-authorise everyone who only had access through the old visibility or guest policy
+      sync.closeConnections(id, (ctx) => ctx.actor.role === "viewer" || ctx.actor.role === "guest");
     }
     return { board: boardJson(b!, a.role) };
   });

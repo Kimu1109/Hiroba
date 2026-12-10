@@ -8,24 +8,26 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { boardAccess } from "../access.ts";
+import { boardAccess, policyOf } from "../access.ts";
 import { RateLimiter } from "../auth.ts";
-import { fail, parse, requireUser } from "../http.ts";
+import { fail, parse } from "../http.ts";
 import { newId } from "../ids.ts";
+import type { Secrets } from "../secrets.ts";
 
 const params = z.object({ id: z.string().min(1).max(64), roomId: z.string().regex(/^[\w-]{1,64}$/) });
 
 interface Row {
   id: string;
   user_id: string | null;
+  guest_id: string | null;
   author_name: string;
   body: string;
   created_at: Date;
   [k: string]: unknown;
 }
-const toJson = (r: Row) => ({ id: r.id, userId: r.user_id, author: r.author_name, body: r.body, createdAt: r.created_at });
+const toJson = (r: Row) => ({ id: r.id, userId: r.user_id ?? r.guest_id, author: r.author_name, body: r.body, createdAt: r.created_at });
 
-export function chatRoutes(app: FastifyInstance, db: Db, sync: Sync) {
+export function chatRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets: Secrets) {
   const posting = new RateLimiter(20, 10_000);
 
   app.get("/api/boards/:id/chat/:roomId", async (req) => {
@@ -33,7 +35,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, sync: Sync) {
     const q = parse(z.object({ before: z.string().datetime().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }), req.query);
     if (!(await boardAccess(db, id, req.user?.id ?? null))) fail(404, "not_found");
     const rows = await db.query<Row>(
-      `SELECT id, user_id, author_name, body, created_at FROM chat_messages
+      `SELECT id, user_id, guest_id, author_name, body, created_at FROM chat_messages
         WHERE board_id = $1 AND room_id = $2 AND deleted_at IS NULL AND ($3::timestamptz IS NULL OR created_at < $3)
         ORDER BY created_at DESC LIMIT $4`,
       [id, roomId, q.before ?? null, q.limit + 1],
@@ -42,15 +44,21 @@ export function chatRoutes(app: FastifyInstance, db: Db, sync: Sync) {
   });
 
   app.post("/api/boards/:id/chat/:roomId", async (req) => {
-    const user = requireUser(req);
     const { id, roomId } = parse(params, req.params);
     const { body } = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
-    if (!(await boardAccess(db, id, user.id))) fail(404, "not_found");
-    if (!posting.take(user.id)) fail(429, "too_many_messages", "送信が多すぎます。少し待ってください");
+    const a = await boardAccess(db, id, req.user?.id ?? null);
+    if (!a) fail(404, "not_found");
+    // guests chat on public-edit boards when the owner allows it (D16); everyone else needs a login
+    if (a!.role === "guest" && !policyOf(a!.board).guestPolicy.canChat) fail(403, "forbidden", "このボードではゲストのチャットは許可されていません");
+    const guest = a!.role === "guest" && !req.user ? req.guest : null;
+    if (!req.user && !guest) fail(401, "login_required", "ログインすると書き込めます");
+    const who = req.user ? `u:${req.user.id}` : `g:${guest!.id}`;
+    if (await sync.isBanned(id, { userId: req.user?.id ?? null, guestId: guest?.id ?? null, ipHash: secrets.ipHash(req.ip) })) fail(403, "banned", "このボードには書き込めません");
+    if (!posting.take(who)) fail(429, "too_many_messages", "送信が多すぎます。少し待ってください");
     const [row] = await db.query<Row>(
-      `INSERT INTO chat_messages (id, board_id, room_id, user_id, author_name, body) VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, user_id, author_name, body, created_at`,
-      [newId(), id, roomId, user.id, user.displayName, body],
+      `INSERT INTO chat_messages (id, board_id, room_id, user_id, guest_id, author_name, body) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, user_id, guest_id, author_name, body, created_at`,
+      [newId(), id, roomId, req.user?.id ?? null, guest?.id ?? null, req.user?.displayName ?? guest!.displayName, body],
     );
     const message = toJson(row!);
     sync.broadcast(id, { type: "chat", roomId, message });
@@ -58,16 +66,16 @@ export function chatRoutes(app: FastifyInstance, db: Db, sync: Sync) {
   });
 
   app.delete("/api/boards/:id/chat/:roomId/:messageId", async (req) => {
-    const user = requireUser(req);
     const { id, roomId, messageId } = parse(params.extend({ messageId: z.string().min(1).max(64) }), req.params);
-    const a = await boardAccess(db, id, user.id);
+    if (!req.user && !req.guest) fail(401, "login_required");
+    const a = await boardAccess(db, id, req.user?.id ?? null);
     if (!a) fail(404, "not_found");
-    // the author deletes their own message; the board owner deletes any
+    // the author deletes their own message; the board owner (and instance admins) delete any
     const r = await db.query(
       `UPDATE chat_messages SET deleted_at = now()
-        WHERE id = $1 AND board_id = $2 AND room_id = $3 AND deleted_at IS NULL AND (user_id = $4 OR $5)
+        WHERE id = $1 AND board_id = $2 AND room_id = $3 AND deleted_at IS NULL AND (user_id = $4 OR guest_id = $5 OR $6)
         RETURNING id`,
-      [messageId, id, roomId, user.id, a!.role === "owner"],
+      [messageId, id, roomId, req.user?.id ?? "", req.guest?.id ?? "", a!.role === "owner" || !!req.user?.isAdmin],
     );
     if (!r.length) fail(404, "not_found");
     sync.broadcast(id, { type: "chat-delete", roomId, id: messageId });
