@@ -10,6 +10,7 @@ import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
 import { EmbedWidget } from "./components/EmbedWidget.tsx";
+import { PluginWidget } from "./components/PluginWidget.tsx";
 import { Ico } from "./icons.tsx";
 import { IconArrowRight, IconExternalLink, IconLock } from "@tabler/icons-react";
 
@@ -109,6 +110,8 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
       return <CalendarWidget w={w} />;
     case "embed":
       return <EmbedWidget w={w} selected={selected} />;
+    case "plugin":
+      return <PluginWidget w={w} selected={selected} />;
     case "connector":
       return null; // drawn by the connector layer (connectors.tsx)
     default:
@@ -233,6 +236,7 @@ export function lodColor(w: WidgetData): string {
     case "calendar":
       return "#bae6fd";
     case "embed":
+    case "plugin":
       return "#e2e8f0";
     default:
       return (w.style.fill as string) ?? "#fde68a";

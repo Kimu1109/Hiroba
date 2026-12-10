@@ -36,6 +36,7 @@ import { oidcRoutes } from "./routes/oidc.ts";
 import { templateRoutes } from "./routes/templates.ts";
 import { commentRoutes } from "./routes/comments.ts";
 import { publishRoutes } from "./routes/publish.ts";
+import { pluginRoutes } from "./routes/plugins.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
@@ -103,7 +104,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   app.addHook("onSend", async (req, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "same-origin");
-    if (!req.url.startsWith("/assets/") && !req.url.startsWith("/og/")) reply.header("Content-Security-Policy", csp);
+    if (!req.url.startsWith("/assets/") && !req.url.startsWith("/og/") && !req.url.startsWith("/plugins/")) reply.header("Content-Security-Policy", csp);
     if (req.url.startsWith("/api/")) reply.header("Cache-Control", "no-store");
   });
 
@@ -151,6 +152,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   templateRoutes(app, db, sync);
   commentRoutes(app, db, sync, secrets);
   publishRoutes(app, db, sync, secrets);
+  pluginRoutes(app, db);
   oidcRoutes(app, db, auth, config);
 
   // ---- web app ----

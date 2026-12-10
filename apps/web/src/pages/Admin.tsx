@@ -1,18 +1,20 @@
 /** /admin: instance administration (admins only). */
 import { useCallback, useEffect, useState } from "react";
 import { IconCopy, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
-import { adminApi, errorMessage, moderationApi, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
+import { adminApi, errorMessage, moderationApi, pluginsApi, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps } from "../router.ts";
 import { UserMenu } from "../components/UserMenu.tsx";
-import { Ico } from "../icons.tsx";
+import { Ico, TOOL_ICONS } from "../icons.tsx";
+import { loadPlugins } from "../components/PluginWidget.tsx";
 
-type Tab = "overview" | "users" | "boards" | "reports" | "settings";
+type Tab = "overview" | "users" | "boards" | "reports" | "plugins" | "settings";
 const TABS: [Tab, string][] = [
   ["overview", "概要"],
   ["users", "ユーザー"],
   ["boards", "ボード"],
   ["reports", "通報"],
+  ["plugins", "プラグイン"],
   ["settings", "設定"],
 ];
 const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
@@ -54,6 +56,7 @@ export function AdminPage() {
         {tab === "users" && <UsersTab onError={setError} me={user.id} />}
         {tab === "boards" && <BoardsTab onError={setError} />}
         {tab === "reports" && <ReportsTab onError={setError} />}
+        {tab === "plugins" && <PluginsTab onError={setError} />}
         {tab === "settings" && <SettingsTab onError={setError} />}
       </section>
     </main>
@@ -320,3 +323,77 @@ function SettingsTab({ onError }: { onError(e: string): void }) {
     </div>
   );
 }
+
+function PluginsTab({ onError }: { onError(e: string): void }) {
+  const [list, setList] = useState<(PluginInfo & { installedAt: string; size: number })[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    pluginsApi.adminList().then((r) => setList(r.plugins), (e) => onError(errorMessage(e)));
+    void loadPlugins(true); // boards opened from now on see the change
+  }, [onError]);
+  useEffect(load, [load]);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    onError("");
+    try {
+      await fn();
+      load();
+    } catch (e) {
+      onError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="admin-plugins">
+      <p className="small muted">
+        プラグインは、ほかの人が作った部品です。manifest.json と index.html を入れた zip を追加します。
+        プラグインはボードとは切り離された環境 (ネットワークに接続できない iframe) で動き、自分の部品のデータだけを読み書きできます。
+      </p>
+      <label className="button primary import-btn">
+        <Ico icon={TOOL_ICONS.plugin} />
+        {busy ? "追加中…" : "プラグインを追加 (.zip)"}
+        <input
+          type="file"
+          accept=".zip,application/zip"
+          hidden
+          disabled={busy}
+          aria-label="プラグインを追加"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void act(() => pluginsApi.install(f));
+          }}
+        />
+      </label>
+      {list === null ? (
+        <p className="muted">読み込み中…</p>
+      ) : list.length === 0 ? (
+        <p className="muted">プラグインはまだありません。リポジトリの plugins/examples に見本があります。</p>
+      ) : (
+        <ul className="list">
+          {list.map((p) => (
+            <li key={p.id}>
+              <span>
+                <strong>{p.name}</strong> <span className="badge">{p.version}</span> {!p.enabled && <span className="badge done">無効</span>}
+                <br />
+                <span className="small muted">
+                  {p.id} · {p.description} · {bytes(p.size)}
+                </span>
+              </span>
+              <span className="row">
+                <button onClick={() => act(() => pluginsApi.setEnabled(p.id, !p.enabled))} disabled={busy}>
+                  {p.enabled ? "無効にする" : "有効にする"}
+                </button>
+                <button className="danger" onClick={() => confirm(`「${p.name}」を削除しますか？ ボード上のこのプラグインの部品は表示されなくなります。`) && act(() => pluginsApi.remove(p.id))} disabled={busy}>
+                  削除
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+

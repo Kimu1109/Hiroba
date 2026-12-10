@@ -212,6 +212,8 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
         const list = evs.length ? `<ul>${evs.map((e) => `<li>${esc(when(e))} ${esc(e.title)}</li>`).join("")}</ul>` : `<p class="muted">予定はありません。</p>`;
         return `<div class="w live" style="${box}"><h4>${esc(w.props.title || "カレンダー")}</h4>${list}</div>`;
       }
+      case "plugin":
+        return `<div class="w live" style="${box}"><h4>プラグイン</h4><p class="muted">この部品は元のボードで使えます。</p></div>`;
       case "embed": {
         const url = String(w.props.url ?? "");
         if (!url) return "";

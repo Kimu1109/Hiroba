@@ -370,4 +370,22 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE calendar_links ADD COLUMN watch_expires_at timestamptz;
     `,
   },
+  {
+    id: "0011_plugins",
+    sql: `
+      -- external plugins (M5): widgets that run in a sandboxed iframe, installed by an admin
+      CREATE TABLE plugins (
+        id          text PRIMARY KEY,               -- from the manifest, e.g. "vote-counter"
+        name        text NOT NULL,
+        description text NOT NULL DEFAULT '',
+        version     text NOT NULL,
+        width       integer NOT NULL,
+        height      integer NOT NULL,
+        html        text NOT NULL,
+        enabled     boolean NOT NULL DEFAULT true,
+        installed_by text REFERENCES users(id) ON DELETE SET NULL,
+        installed_at timestamptz NOT NULL DEFAULT now()
+      );
+    `,
+  },
 ];

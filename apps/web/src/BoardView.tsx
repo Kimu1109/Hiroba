@@ -10,7 +10,7 @@ import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
 import { runScenario } from "./scenarios.ts";
-import { api, errorMessage, moderationApi, publishApi, type Board, type Guest, type User } from "./api.ts";
+import { api, errorMessage, moderationApi, publishApi, type Board, type PluginInfo, type Guest, type User } from "./api.ts";
 import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
@@ -23,6 +23,7 @@ import { Minimap } from "./components/Minimap.tsx";
 import { Toc, tocFrames } from "./components/Toc.tsx";
 import { Presenter } from "./components/Presenter.tsx";
 import { CommentsLayer, CommentsPanel, pinAt, useComments } from "./components/Comments.tsx";
+import { usePlugins } from "./components/PluginWidget.tsx";
 import { Reflow } from "./components/Reflow.tsx";
 import { ICON, Ico, TOOL_ICONS, type IconType } from "./icons.tsx";
 import {
@@ -329,6 +330,23 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     }
   };
 
+  // ---- plugins ----
+  const plugins = usePlugins();
+  const [pluginMenu, setPluginMenu] = useState(false);
+  const addPlugin = (pl: PluginInfo) => {
+    const c = camera.center();
+    const id = store.create({
+      type: "plugin",
+      x: Math.round(c.x - pl.width / 2),
+      y: Math.round(c.y - pl.height / 2),
+      w: pl.width,
+      h: pl.height,
+      props: { pluginId: pl.id, data: {} },
+    });
+    setSelection(new Set([id]));
+    setPluginMenu(false);
+  };
+
   // ---- comments ----
   const comments = useComments({ boardId: board.id, online: !bench, me: user?.id ?? guest?.id ?? null, loggedIn: !!user, onEvent: session.onEvent });
   const canComment = !!user || (isGuest && !!guest && policy.canChat);
@@ -547,6 +565,24 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               <span className="label">{x.label}</span>
             </button>
           ))}
+          {plugins && plugins.length > 0 && (
+            <span className="plugin-tool">
+              <button className={pluginMenu ? "on" : ""} onClick={() => setPluginMenu((o) => !o)} title="プラグイン" aria-expanded={pluginMenu}>
+                <Ico icon={TOOL_ICONS.plugin} size={ICON.tool} className="icon" />
+                <span className="label">プラグイン</span>
+              </button>
+              {pluginMenu && (
+                <div className="plugin-menu" role="menu" aria-label="プラグイン">
+                  {plugins.map((pl) => (
+                    <button key={pl.id} role="menuitem" onClick={() => addPlugin(pl)}>
+                      <strong>{pl.name}</strong>
+                      <span className="small muted">{pl.description}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </span>
+          )}
           <button className={`phone-only${moreOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen}>
             <Ico icon={IconDots} size={ICON.tool} className="icon" />
             <span className="label">その他</span>

@@ -543,3 +543,15 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .publish-mode { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .publish-mode legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
 .status-published { background: #ede9fe; color: #5b21b6; }
+
+/* ---------- plugins (M5) ---------- */
+.plugin { width: 100%; height: 100%; position: relative; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 8px 20px -10px rgba(0,0,0,.25); }
+.plugin iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.plugin-missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; text-align: center; }
+.plugin-tool { position: relative; display: contents; }
+.plugin-menu {
+  position: fixed; left: 80px; top: 50%; transform: translateY(-50%); z-index: 30; width: 260px; max-height: 60vh; overflow: auto;
+  background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; display: flex; flex-direction: column; gap: 2px;
+}
+.plugin-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: none; background: none; padding: 8px; border-radius: 8px; }
+.plugin-menu button:hover { background: #f1f5f9; }

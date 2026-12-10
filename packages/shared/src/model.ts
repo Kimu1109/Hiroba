@@ -11,7 +11,7 @@
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
 
-export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed"] as const;
+export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed", "plugin"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 
 export type Role = "owner" | "editor" | "viewer" | "guest";
@@ -88,6 +88,8 @@ export const LIMITS = {
   maxRichLength: 100_000,
   maxInkPoints: 20_000,
   maxWidgetsPerBoard: 20_000,
+  /** JSON a plugin widget may keep in its props.data */
+  maxPluginDataBytes: 32 * 1024,
   /** Members may send large updates (imports, offline catch-up). */
   maxUpdateBytesMember: 16 * 1024 * 1024,
   /** Anonymous guests are limited hard: a guest edit is a few KB at most. */

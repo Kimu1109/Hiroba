@@ -378,4 +378,26 @@ export const publishApi = {
   },
 };
 
+export interface PluginInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  width: number;
+  height: number;
+  enabled: boolean;
+}
+
+export const pluginsApi = {
+  list: () => call<{ plugins: PluginInfo[] }>("GET", "/api/plugins"),
+  adminList: () => call<{ plugins: (PluginInfo & { installedAt: string; size: number })[] }>("GET", "/api/admin/plugins"),
+  install: (file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ plugin: PluginInfo }>("POST", "/api/admin/plugins", f);
+  },
+  setEnabled: (id: string, enabled: boolean) => call("PATCH", `/api/admin/plugins/${encodeURIComponent(id)}`, { enabled }),
+  remove: (id: string) => call("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`),
+};
+
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

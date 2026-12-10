@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Hiragino Sans", sans-serif; color: #0f172a; background: #fff; }
+  main { padding: 12px; display: flex; flex-direction: column; gap: 8px; height: 100vh; box-sizing: border-box; }
+  h1 { font-size: 15px; margin: 0; }
+  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; overflow: auto; flex: 1; }
+  li { display: flex; gap: 6px; align-items: center; }
+  button { font: inherit; border: 1px solid #cbd5e1; background: #fff; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  button.vote { flex: 1; text-align: left; display: flex; justify-content: space-between; position: relative; overflow: hidden; }
+  .bar { position: absolute; inset: 0 auto 0 0; background: #dbeafe; z-index: 0; }
+  .vote span { position: relative; z-index: 1; }
+  .add { display: flex; gap: 6px; }
+  .add[hidden] { display: none; }
+  input { flex: 1; font: inherit; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 8px; }
+  .muted { color: #64748b; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">投票</h1>
+  <ul id="list"></ul>
+  <!-- no <form>: plugin frames are sandboxed without allow-forms, so submit events never fire -->
+  <div id="add" class="add" hidden><input id="label" placeholder="選択肢を追加" maxlength="40" aria-label="選択肢を追加"><button id="addBtn">追加</button></div>
+  <p class="muted" id="hint"></p>
+</main>
+<script>
+  // Hiroba plugin API v1: the board sends "init" / "data"; we answer "ready" and "setData".
+  var API = "hiroba-plugin/1";
+  var data = { options: [] };
+  var canEdit = false;
+  function send(msg) { msg.api = API; parent.postMessage(msg, "*"); }
+  function save() { send({ type: "setData", data: data }); render(); }
+  function render() {
+    var list = document.getElementById("list");
+    list.textContent = "";
+    var opts = Array.isArray(data.options) ? data.options : [];
+    var total = opts.reduce(function (n, o) { return n + (o.votes || 0); }, 0);
+    opts.forEach(function (o, i) {
+      var li = document.createElement("li");
+      var b = document.createElement("button");
+      b.className = "vote";
+      var bar = document.createElement("i");
+      bar.className = "bar";
+      bar.style.width = total ? Math.round(((o.votes || 0) / total) * 100) + "%" : "0";
+      var l = document.createElement("span"); l.textContent = String(o.label);
+      var n = document.createElement("span"); n.textContent = String(o.votes || 0);
+      b.append(bar, l, n);
+      b.onclick = function () { if (!canEdit) return; o.votes = (o.votes || 0) + 1; save(); };
+      li.append(b);
+      if (canEdit) {
+        var del = document.createElement("button");
+        del.textContent = "×"; del.setAttribute("aria-label", o.label + " を削除");
+        del.onclick = function () { opts.splice(i, 1); data.options = opts; save(); };
+        li.append(del);
+      }
+      list.append(li);
+    });
+    document.getElementById("add").hidden = !canEdit;
+    document.getElementById("hint").textContent = canEdit ? (opts.length ? "クリックで投票" : "選択肢を追加してください") : "このボードでは投票できません";
+  }
+  function addOption() {
+    var input = document.getElementById("label");
+    var label = input.value.trim();
+    if (!label) return;
+    data.options = (Array.isArray(data.options) ? data.options : []).concat([{ label: label, votes: 0 }]);
+    input.value = "";
+    save();
+  }
+  document.getElementById("addBtn").onclick = addOption;
+  document.getElementById("label").onkeydown = function (e) { if (e.key === "Enter" && !e.isComposing) addOption(); };
+  addEventListener("message", function (e) {
+    if (e.source !== parent) return;
+    var m = e.data;
+    if (!m || m.api !== API) return;
+    if (m.type === "init" || m.type === "data") {
+      data = m.data && typeof m.data === "object" ? m.data : { options: [] };
+      if (m.type === "init") canEdit = !!m.canEdit;
+      render();
+    }
+  });
+  send({ type: "ready" });
+</script>
+</body>
+</html>

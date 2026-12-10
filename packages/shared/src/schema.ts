@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { LIMITS, WIDGET_TYPES } from "./model.ts";
 
+/** plugin ids: lower-case letters, digits and hyphens */
+export const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const coord = z.number().finite().min(-LIMITS.maxCoord).max(LIMITS.maxCoord);
 const size = z.number().finite().positive().max(LIMITS.maxSize);
 const id = z.string().min(1).max(64);
@@ -39,6 +41,17 @@ const propsByType = {
     // empty until someone pastes a link
     url: z.string().max(2048).refine((u) => u === "" || /^https?:\/\/[^\s/]+/i.test(u), "only http(s) URLs"),
     mode: z.enum(["card", "frame"]),
+  }),
+  plugin: z.object({
+    pluginId: z.string().regex(PLUGIN_ID, "bad plugin id"),
+    // whatever the plugin keeps (JSON), size-limited
+    data: z.record(z.string(), z.unknown()).refine((d) => {
+      try {
+        return new TextEncoder().encode(JSON.stringify(d)).length <= LIMITS.maxPluginDataBytes;
+      } catch {
+        return false;
+      }
+    }, "plugin data too large"),
   }),
   ink: z.object({
     points: z.array(z.number().finite()).max(LIMITS.maxInkPoints * 2),

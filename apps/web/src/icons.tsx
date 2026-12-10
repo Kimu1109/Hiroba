@@ -8,6 +8,7 @@ import {
   IconArrowUpRight,
   IconCalendar,
   IconWorldWww,
+  IconPuzzle,
   IconClick,
   IconFrame,
   IconHandStop,
@@ -46,4 +47,5 @@ export const TOOL_ICONS = {
   chat: IconMessageCircle,
   calendar: IconCalendar,
   embed: IconWorldWww,
+  plugin: IconPuzzle,
 } satisfies Record<string, IconType>;
