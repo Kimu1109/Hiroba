@@ -65,6 +65,9 @@ export class Camera implements CameraState {
     return { x: this.x + this.viewW / this.zoom / 2, y: this.y + this.viewH / this.zoom / 2 };
   }
 
+  /** When set (presentation mode: "#slide=3"), the URL shows this instead of the camera position. */
+  hashOverride: string | null = null;
+
   /** Screen area covered by fixed UI (top bar, toolbars); jumps avoid it. */
   insets = { top: 56, right: 0, bottom: 0, left: 0 };
 

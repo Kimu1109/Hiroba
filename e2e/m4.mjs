@@ -1,0 +1,96 @@
+/**
+ * End-to-end check of M4 features in real browsers.
+ *
+ *   node e2e/m4.mjs [--url http://localhost:3000] [--shots dir]
+ *
+ * Needs a server whose first account it can create (fresh database) or one with
+ * ALLOW_SIGNUP=true.
+ */
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require("playwright");
+
+const arg = (k, d) => (process.argv.includes(`--${k}`) ? process.argv[process.argv.indexOf(`--${k}`) + 1] : d);
+const URL = arg("url", "http://localhost:3000");
+const SHOTS = arg("shots", "");
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const insecure = /^https:\/\/localhost/.test(URL) ? { ignoreHTTPSErrors: true } : {};
+let step = 0;
+const ok = (m) => console.log(`✓ ${++step}. ${m}`);
+const shot = (p, n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}.png` });
+const errors = [];
+const run = Date.now().toString(36);
+const browser = await chromium.launch();
+
+async function context(name, opts = { viewport: { width: 1400, height: 900 } }) {
+  const ctx = await browser.newContext({ ...insecure, ...opts });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && !/WebSocket|Failed to load resource|status of 4\d\d/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
+  const api = async (method, path, data) => {
+    const r = await ctx.request.fetch(URL + path, { method, headers: { "x-hiroba": "1" }, data, failOnStatusCode: false });
+    if (!r.ok()) throw new Error(`${method} ${path}: ${r.status()} ${await r.text()}`);
+    return r.json();
+  };
+  return { ctx, page, api };
+}
+
+const owner = await context("owner");
+await owner.api("POST", "/api/auth/signup", { email: `owner-${run}@example.com`, password: "correct horse battery", displayName: "Owner" });
+const { board } = await owner.api("POST", "/api/boards", { title: "発表資料" });
+const O = owner.page;
+await O.goto(`${URL}/b/${board.id}`);
+await O.waitForSelector(".status-synced");
+
+// ---- presentation: three frames, reordered, then presented ----
+for (let i = 0; i < 6; i++) await O.keyboard.press("-"); // zoom out so three frames fit side by side
+for (const [title, x] of [["はじめに", 350], ["まとめ", 1050], ["本題", 700]]) {
+  await O.keyboard.press("f");
+  await O.mouse.click(x, 450);
+  await O.locator(".inspector input").first().fill(title);
+  await O.keyboard.press("Escape");
+}
+await O.getByRole("button", { name: "目次" }).click();
+const toc = O.getByRole("navigation", { name: "目次" });
+await toc.locator(".toc-jump").nth(2).waitFor();
+// reading order is はじめに, 本題, まとめ (left to right); make it はじめに, まとめ, 本題 then back
+await toc.getByRole("button", { name: "「本題」を下へ" }).click();
+await O.waitForFunction(() => [...document.querySelectorAll(".toc-jump")].map((b) => b.textContent).join(",") === "はじめに,まとめ,本題");
+await toc.getByRole("button", { name: "置いた位置の順に戻す" }).click();
+await O.waitForFunction(() => [...document.querySelectorAll(".toc-jump")].map((b) => b.textContent).join(",") === "はじめに,本題,まとめ");
+ok("frames can be put in a presentation order and back to reading order");
+
+await O.getByRole("button", { name: "プレゼン", exact: true }).click();
+await O.locator(".present-pos", { hasText: "1 / 3" }).waitFor();
+await O.waitForFunction(() => location.hash === "#slide=1");
+if (await O.locator(".topbar").isVisible()) throw new Error("editor chrome still visible while presenting");
+await O.keyboard.press("ArrowRight");
+await O.locator(".present-pos", { hasText: "2 / 3本題" }).waitFor();
+await O.keyboard.press("End");
+await O.locator(".present-pos", { hasText: "3 / 3まとめ" }).waitFor();
+await O.waitForTimeout(600);
+await shot(O, "m4-1-present");
+await O.keyboard.press("Escape");
+await O.locator(".topbar").waitFor();
+ok("presentation mode shows one frame at a time and follows the keyboard");
+
+// a #slide link opens straight into the presentation (visitor on a phone, swiping)
+await owner.api("PATCH", `/api/boards/${board.id}`, { visibility: "link" });
+const viewer = await context("viewer", { ...devices["Pixel 7"] });
+await viewer.page.goto(`${URL}/b/${board.id}#slide=2`);
+await viewer.page.locator(".present-pos", { hasText: "2 / 3" }).waitFor();
+const vp = viewer.page.viewportSize();
+await viewer.page.evaluate(({ w, h }) => {
+  const fire = (type, x) => window.dispatchEvent(new PointerEvent(type, { pointerType: "touch", isPrimary: true, clientX: x, clientY: h / 2, bubbles: true }));
+  fire("pointerdown", w * 0.8);
+  fire("pointerup", w * 0.2);
+}, { w: vp.width, h: vp.height });
+await viewer.page.locator(".present-pos", { hasText: "3 / 3" }).waitFor();
+ok("a #slide link opens the presentation, and a swipe moves to the next slide");
+
+if (errors.length) {
+  console.error("page errors:\n" + errors.join("\n"));
+  process.exitCode = 1;
+} else console.log("all good");
+await browser.close();

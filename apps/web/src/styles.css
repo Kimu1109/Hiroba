@@ -449,3 +449,29 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .cal-dav { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
 .cal-dav h3 { margin: 0; font-size: 15px; }
 .cal-pick { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- table of contents order & presentation (M4) ---------- */
+.toc { width: 280px; }
+.toc-item { display: flex; align-items: center; gap: 2px; }
+.toc li .toc-jump { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc li .toc-btn { width: 28px; flex: none; justify-content: center; padding: 0; color: var(--muted); }
+.toc li .toc-btn:disabled { opacity: .3; }
+.toc-reset { margin-top: 6px; min-height: 28px; }
+
+.app.presenting .topbar, .app.presenting .toolbar, .app.presenting .zoombar, .app.presenting .inspector,
+.app.presenting .minimap, .app.presenting .toc, .app.presenting .more-sheet, .app.presenting .lock-badge { display: none !important; }
+.app.presenting .w.sel { outline: none; }
+.app.presenting .viewport { cursor: default; }
+.present-bar {
+  position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20;
+  display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(15,23,42,.78); color: #fff;
+  opacity: .35; transition: opacity .2s;
+}
+.present-bar:hover, .present-bar:focus-within { opacity: 1; }
+@media (pointer: coarse) { .present-bar { opacity: .85; } }
+.present-bar button { border: none; background: transparent; color: inherit; border-radius: 999px; width: 36px; height: 36px; padding: 0; }
+.present-bar button:hover:not(:disabled) { background: rgba(255,255,255,.15); }
+.present-bar button:disabled { opacity: .35; }
+.present-pos { display: flex; gap: 8px; align-items: baseline; padding: 0 8px; font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap; }
+.present-title { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; opacity: .8; font-size: 13px; }
+.present-progress { position: fixed; top: 0; left: 0; height: 3px; background: var(--accent); z-index: 20; transition: width .3s; }

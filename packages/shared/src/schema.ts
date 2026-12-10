@@ -25,7 +25,7 @@ const propsByType = {
     alt: z.string().max(500),
   }),
   button: z.object({ label: z.string().max(200), action: jumpTarget }),
-  frame: z.object({ title: z.string().max(200), showInToc: z.boolean() }),
+  frame: z.object({ title: z.string().max(200), showInToc: z.boolean(), presentationOrder: z.number().int().min(0).max(100_000).optional() }),
   connector: z.object({
     from: connectorEnd,
     to: connectorEnd,

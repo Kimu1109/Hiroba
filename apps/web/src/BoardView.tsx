@@ -20,7 +20,8 @@ import { preloadRichEditor, useActiveEditor } from "./richtext.tsx";
 import { HistoryDialog } from "./components/HistoryDialog.tsx";
 import { ModerationDialog } from "./components/ModerationDialog.tsx";
 import { Minimap } from "./components/Minimap.tsx";
-import { Toc } from "./components/Toc.tsx";
+import { Toc, tocFrames } from "./components/Toc.tsx";
+import { Presenter } from "./components/Presenter.tsx";
 import { Reflow } from "./components/Reflow.tsx";
 import { ICON, Ico, TOOL_ICONS, type IconType } from "./icons.tsx";
 import {
@@ -46,6 +47,7 @@ import {
   IconMap,
   IconMinus,
   IconPlayerPlay,
+  IconPresentation,
   IconPlus,
   IconShare,
   IconSquare,
@@ -190,6 +192,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moderationOpen, setModerationOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
+  // presentation mode: index of the slide on screen, or null
+  const [present, setPresent] = useState<number | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(() => window.innerWidth >= 768);
   const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
   const statsRef = useRef(stats);
@@ -289,6 +293,37 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     [board.id, board.role, user, guest, board.guestPolicy, canEdit, bench, session],
   );
 
+  // ---- presentation mode ----
+  const slides = useMemo(() => tocFrames(store), [store, storeVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startPresentation = useCallback(
+    (i = 0) => {
+      setSelection(new Set());
+      setTocOpen(false);
+      setMoreOpen(false);
+      setPresent(i);
+      // full screen if the browser allows it (it needs this click); fine without
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    },
+    [],
+  );
+  const endPresentation = useCallback(() => {
+    setPresent(null);
+    camera.hashOverride = null;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }, [camera]);
+  useEffect(() => {
+    if (present === null) return;
+    camera.hashOverride = `#slide=${present + 1}`;
+    history.replaceState(null, "", camera.hashOverride);
+  }, [camera, present]);
+  // a "#slide=N" link opens straight into the presentation, once the frames are there
+  const slideLink = useRef(/^#slide=(\d+)$/.exec(location.hash)?.[1]);
+  useEffect(() => {
+    if (!slideLink.current || !slides.length) return;
+    setPresent(Math.min(slides.length, Math.max(1, Number(slideLink.current))) - 1);
+    slideLink.current = undefined;
+  }, [slides.length]);
+
   const onPickTarget = (id: string) => {
     if (one?.type === "button") store.update(one.id, { props: { ...one.props, action: { kind: "jumpToWidget", widgetId: id } } });
     setPickTarget(false);
@@ -296,7 +331,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
 
   return (
     <BoardContext.Provider value={boardCtx}>
-    <div className="app">
+    <div className={`app${present !== null ? " presenting" : ""}`}>
       {reflow && (
         <Reflow store={store} assetsUrl={config?.assetsUrl ?? ""} onOpenUrl={(url) => window.open(url, "_blank", "noopener,noreferrer")} />
       )}
@@ -305,7 +340,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         store={store}
         camera={camera}
         canEdit={canEdit}
-        viewMode={viewMode}
+        viewMode={viewMode || present !== null}
         tool={tool}
         setTool={setTool}
         selection={selection}
@@ -398,6 +433,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             </span>
           </button>
         )}
+        {slides.length > 0 && !reflow && (
+          <button className="history-btn" onClick={() => startPresentation(0)} title="プレゼン (フレームを順に全画面で表示)" aria-label="プレゼン">
+            <Ico icon={IconPresentation} />
+            <span className="long">プレゼン</span>
+          </button>
+        )}
         {!bench && !publicMode && user && canEdit && (
           <button className="history-btn" onClick={() => setHistoryOpen(true)} title="履歴">
             <Ico icon={IconHistory} />
@@ -475,10 +516,13 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         </div>
       )}
 
+      {present !== null && <Presenter slides={slides} index={present} camera={camera} onIndex={setPresent} onExit={endPresentation} />}
       {minimapOpen && <Minimap store={store} camera={camera} />}
       {tocOpen && (
         <Toc
           store={store}
+          canReorder={isMemberEditor && !publicMode && !bench}
+          onPresent={(i) => startPresentation(i)}
           onJump={(id) => {
             apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: id });
             if (window.innerWidth < 768) setTocOpen(false);
@@ -506,7 +550,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
       </div>
 
       {selected.length > 0 && canEdit && !viewMode && (
-        <aside className="inspector">
+        <aside className="inspector" onKeyDown={(e) => e.key === "Escape" && e.target instanceof HTMLInputElement && e.target.blur()}>
           <div className="row">
             <span className="muted">{selected.length === 1 ? typeLabel(one!.type) : `${selected.length} 個選択`}</span>
           </div>

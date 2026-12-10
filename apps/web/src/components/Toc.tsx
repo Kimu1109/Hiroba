@@ -1,8 +1,8 @@
-/** Table of contents: the board's frames, in presentation order, as jump links. */
+/** Table of contents: the board's frames, in presentation order, as jump links. Editors can reorder them. */
 import type { WidgetData } from "@hiroba/shared";
 import type { BoardStore } from "../store.ts";
 import { Ico } from "../icons.tsx";
-import { IconX } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronUp, IconPresentation, IconX } from "@tabler/icons-react";
 
 export function tocFrames(store: BoardStore): WidgetData[] {
   return [...store.widgets.values()]
@@ -18,8 +18,40 @@ export function tocFrames(store: BoardStore): WidgetData[] {
     });
 }
 
-export function Toc({ store, onJump, onClose }: { store: BoardStore; onJump(id: string): void; onClose(): void }) {
+/** Give every listed frame its position as presentationOrder (one change, so one undo step). */
+function saveOrder(store: BoardStore, frames: WidgetData[]) {
+  store.updateMany(frames.map((f, i) => [f.id, { props: { ...f.props, presentationOrder: i } }]));
+}
+
+export function Toc({
+  store,
+  onJump,
+  onClose,
+  canReorder = false,
+  onPresent,
+}: {
+  store: BoardStore;
+  onJump(id: string): void;
+  onClose(): void;
+  canReorder?: boolean;
+  onPresent?(index: number): void;
+}) {
   const frames = tocFrames(store);
+  const custom = frames.some((f) => typeof f.props.presentationOrder === "number");
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...frames];
+    [next[i], next[i + d]] = [next[i + d]!, next[i]!];
+    saveOrder(store, next);
+  };
+  const resetOrder = () =>
+    store.updateMany(
+      frames.map((f) => {
+        const { presentationOrder: _drop, ...props } = f.props;
+        void _drop;
+        return [f.id, { props }];
+      }),
+    );
+
   return (
     <nav className="toc" aria-label="目次">
       <div className="row-between">
@@ -29,15 +61,39 @@ export function Toc({ store, onJump, onClose }: { store: BoardStore; onJump(id: 
         </button>
       </div>
       {frames.length === 0 ? (
-        <p className="small muted">フレームを置くと、ここに目次ができます。</p>
+        <p className="small muted">フレームを置くと、ここに目次ができます。プレゼンではフレームが 1 枚ずつのスライドになります。</p>
       ) : (
-        <ol>
-          {frames.map((f) => (
-            <li key={f.id}>
-              <button onClick={() => onJump(f.id)}>{(f.props.title as string) || "無題のフレーム"}</button>
-            </li>
-          ))}
-        </ol>
+        <>
+          <ol>
+            {frames.map((f, i) => (
+              <li key={f.id} className="toc-item">
+                <button className="toc-jump" onClick={() => onJump(f.id)}>
+                  {(f.props.title as string) || "無題のフレーム"}
+                </button>
+                {onPresent && (
+                  <button className="toc-btn" onClick={() => onPresent(i)} aria-label={`${i + 1} 枚目からプレゼン`} title="ここからプレゼン">
+                    <Ico icon={IconPresentation} size={16} />
+                  </button>
+                )}
+                {canReorder && (
+                  <>
+                    <button className="toc-btn" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`「${(f.props.title as string) || "無題"}」を上へ`}>
+                      <Ico icon={IconChevronUp} size={16} />
+                    </button>
+                    <button className="toc-btn" onClick={() => move(i, 1)} disabled={i === frames.length - 1} aria-label={`「${(f.props.title as string) || "無題"}」を下へ`}>
+                      <Ico icon={IconChevronDown} size={16} />
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ol>
+          {canReorder && custom && (
+            <button className="small toc-reset" onClick={resetOrder}>
+              置いた位置の順に戻す
+            </button>
+          )}
+        </>
       )}
     </nav>
   );

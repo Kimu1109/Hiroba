@@ -321,7 +321,7 @@ export function BoardCanvas(p: Props) {
     let t = 0;
     const off = camera.onChange(() => {
       clearTimeout(t);
-      t = window.setTimeout(() => history.replaceState(null, "", cameraHash(camera)), 400);
+      t = window.setTimeout(() => history.replaceState(null, "", camera.hashOverride ?? cameraHash(camera)), 400);
     });
     return () => {
       window.removeEventListener("popstate", onPop);
