@@ -1,0 +1,190 @@
+/** Board moderation for the owner (and instance admins): recent writers, reports, bans. */
+import { useCallback, useEffect, useState } from "react";
+import { IconArrowBackUp, IconBan, IconCheck, IconEye, IconX } from "@tabler/icons-react";
+import { errorMessage, moderationApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
+import { Ico } from "../icons.tsx";
+
+const ago = (iso: string) => {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  return s < 60 ? "たった今" : s < 3600 ? `${Math.floor(s / 60)} 分前` : s < 86400 ? `${Math.floor(s / 3600)} 時間前` : new Date(iso).toLocaleString();
+};
+
+export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Board; onClose(): void; onJump(widgetId: string): void; onDone(msg: string): void }) {
+  const [tab, setTab] = useState<"activity" | "reports" | "bans">("activity");
+  const [actors, setActors] = useState<Actor[] | null>(null);
+  const [reports, setReports] = useState<Report[] | null>(null);
+  const [bans, setBans] = useState<Ban[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [a, r, b] = await Promise.all([moderationApi.activity(board.id), moderationApi.reports(board.id), moderationApi.bans(board.id)]);
+      setActors(a.actors);
+      setReports(r.reports);
+      setBans(b.bans);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [board.id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const act = async (fn: () => Promise<string | void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      const msg = await fn();
+      if (msg) onDone(msg);
+      await load();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revert = (a: Actor) =>
+    act(async () => {
+      const del = confirm(`${a.name} の書き込み (${a.widgets} 個) をすべて取り消します。\nチャットの発言も消しますか？ (OK: 消す / キャンセル: 残す)`);
+      const r = await moderationApi.revert(board.id, a.actorKey, del);
+      const { restored, removed, messages } = r.reverted;
+      return `${a.name} の書き込みを取り消しました (元に戻した ${restored} / 消した ${removed}${messages ? ` / 発言 ${messages}` : ""})`;
+    });
+  const ban = (a: Actor) =>
+    act(async () => {
+      const reason = prompt(`${a.name} をこのボードから締め出します。理由 (任意):`, "");
+      if (reason === null) return;
+      const r = await moderationApi.ban(board.id, a.actorKey, a.guest, reason);
+      return `${a.name} を締め出しました${r.ipBanned ? " (接続元も)" : ""}`;
+    });
+
+  const openReports = reports?.length ?? 0;
+  return (
+    <div className="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog wide" role="dialog" aria-modal="true" aria-label="ボードの管理">
+        <div className="row-between">
+          <h2>ボードの管理</h2>
+          <button className="ghost" onClick={onClose} aria-label="閉じる">
+            <Ico icon={IconX} />
+          </button>
+        </div>
+        <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "on" : ""} onClick={() => setTab("activity")}>
+            最近の書き込み
+          </button>
+          <button role="tab" aria-selected={tab === "reports"} className={tab === "reports" ? "on" : ""} onClick={() => setTab("reports")}>
+            通報{openReports ? ` (${openReports})` : ""}
+          </button>
+          <button role="tab" aria-selected={tab === "bans"} className={tab === "bans" ? "on" : ""} onClick={() => setTab("bans")}>
+            締め出し中{bans?.length ? ` (${bans.length})` : ""}
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+
+        {tab === "activity" &&
+          (actors === null ? (
+            <p className="muted">読み込み中…</p>
+          ) : actors.length === 0 ? (
+            <p className="muted">まだ書き込みはありません。</p>
+          ) : (
+            <ul className="list">
+              {actors.map((a) => (
+                <li key={a.actorKey}>
+                  <span>
+                    <strong>{a.name}</strong> {a.guest && <span className="badge">ゲスト</span>}
+                    {a.reverted && <span className="badge done">取り消し済み</span>}
+                    <span className="muted small">
+                      {" "}
+                      {a.reverted ? "" : `${a.widgets} 個 (うち新規 ${a.created}) · `}
+                      {ago(a.lastAt)}
+                    </span>
+                  </span>
+                  <span className="row">
+                    <button onClick={() => revert(a)} disabled={busy || a.reverted} title="この人の書き込みをすべて取り消す">
+                      <Ico icon={IconArrowBackUp} />
+                      取り消す
+                    </button>
+                    {a.actorKey !== `u:${board.ownerId}` && (
+                      <button className="danger" onClick={() => ban(a)} disabled={busy} title="このボードから締め出す">
+                        <Ico icon={IconBan} />
+                        締め出す
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ))}
+
+        {tab === "reports" &&
+          (reports === null ? (
+            <p className="muted">読み込み中…</p>
+          ) : reports.length === 0 ? (
+            <p className="muted">未対応の通報はありません。</p>
+          ) : (
+            <ul className="list">
+              {reports.map((r) => (
+                <li key={r.id} className="report">
+                  <span>
+                    <strong>{r.reason}</strong>
+                    <span className="muted small">
+                      {" "}
+                      {r.reporter} · {ago(r.createdAt)}
+                    </span>
+                    {r.message && (
+                      <span className="quote small">
+                        {r.message.author}: {r.message.body}
+                      </span>
+                    )}
+                  </span>
+                  <span className="row">
+                    {r.widgetId && (
+                      <button onClick={() => onJump(r.widgetId!)}>
+                        <Ico icon={IconEye} />
+                        見る
+                      </button>
+                    )}
+                    <button onClick={() => act(async () => void (await moderationApi.setReport(r.id, "resolved")))} disabled={busy}>
+                      <Ico icon={IconCheck} />
+                      対応済み
+                    </button>
+                    <button onClick={() => act(async () => void (await moderationApi.setReport(r.id, "dismissed")))} disabled={busy}>
+                      却下
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ))}
+
+        {tab === "bans" &&
+          (bans === null ? (
+            <p className="muted">読み込み中…</p>
+          ) : bans.length === 0 ? (
+            <p className="muted">締め出している人はいません。</p>
+          ) : (
+            <ul className="list">
+              {bans.map((b) => (
+                <li key={b.id}>
+                  <span>
+                    <strong>{b.label}</strong>
+                    <span className="muted small">
+                      {" "}
+                      {{ user: "アカウント", guest: "ゲスト", ip: "接続元" }[b.type]}
+                      {b.reason ? ` · ${b.reason}` : ""} · {b.until ? `${new Date(b.until).toLocaleString()} まで` : "解除するまで"}
+                    </span>
+                  </span>
+                  <button onClick={() => act(async () => void (await moderationApi.unban(board.id, b.id)))} disabled={busy}>
+                    解除
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ))}
+        <p className="small muted">取り消しや締め出しの前の状態は「履歴」に残ります。</p>
+      </div>
+    </div>
+  );
+}

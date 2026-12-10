@@ -256,4 +256,17 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       CREATE UNIQUE INDEX calendar_events_external ON calendar_events(link_id, external_id) WHERE external_id IS NOT NULL;
     `,
   },
+  {
+    id: "0004_snapshot_kinds",
+    sql: `
+      -- auto / manual (labelled) / baseline (just before someone's first change, for "revert what X did")
+      -- / backup (before a restore or a revert)
+      ALTER TABLE board_snapshots ADD COLUMN kind text NOT NULL DEFAULT 'auto'
+        CHECK (kind IN ('auto', 'manual', 'baseline', 'backup'));
+      UPDATE board_snapshots SET kind = 'manual' WHERE label IS NOT NULL;
+      CREATE INDEX board_snapshots_kind ON board_snapshots(board_id, kind, created_at DESC);
+      -- reverted changes stay listed (so the writer can still be banned), marked as reverted
+      ALTER TABLE board_changes ADD COLUMN reverted_at timestamptz;
+    `,
+  },
 ];

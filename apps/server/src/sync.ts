@@ -9,7 +9,7 @@
  */
 import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { BoardGuard, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
+import { BoardGuard, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
 import { newId } from "./ids.ts";
 import type { Guests } from "./guests.ts";
 import type { Secrets } from "./secrets.ts";
@@ -91,7 +91,12 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       await db
         .query(
           `INSERT INTO board_changes (board_id, actor_key, actor_name, ip_hash, widget_id, created) VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (board_id, actor_key, widget_id) DO UPDATE SET last_at = now(), actor_name = EXCLUDED.actor_name, ip_hash = EXCLUDED.ip_hash`,
+           ON CONFLICT (board_id, actor_key, widget_id) DO UPDATE
+             SET last_at = now(), actor_name = EXCLUDED.actor_name, ip_hash = EXCLUDED.ip_hash,
+                 -- touched again after a revert: a fresh change (its baseline is newer)
+                 first_at = CASE WHEN board_changes.reverted_at IS NOT NULL THEN now() ELSE board_changes.first_at END,
+                 created = CASE WHEN board_changes.reverted_at IS NOT NULL THEN EXCLUDED.created ELSE board_changes.created END,
+                 reverted_at = NULL`,
           [c.board, c.ctx.actorKey, c.ctx.displayName, c.ctx.ipHash, c.widget, c.created],
         )
         .catch(() => {}); // the board may have been deleted meanwhile
@@ -104,7 +109,9 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   async function isBanned(boardId: string, ctx: Pick<SyncContext, "userId" | "guestId" | "ipHash">) {
     const r = await db.one(
       `SELECT 1 FROM bans WHERE (board_id = $1 OR board_id IS NULL) AND (until IS NULL OR until > now())
-          AND ((subject_type = 'user' AND subject = $2) OR (subject_type = 'guest' AND subject = $3) OR (subject_type = 'ip' AND subject = $4))
+          AND ((subject_type = 'user' AND subject = $2) OR (subject_type = 'guest' AND subject = $3)
+               -- an address ban stops guests and anonymous visitors, never logged-in members sharing that address
+               OR (subject_type = 'ip' AND subject = $4 AND $2 = ''))
         LIMIT 1`,
       [boardId, ctx.userId ?? "", ctx.guestId ?? "", ctx.ipHash],
     );
@@ -112,6 +119,8 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   }
 
   const lastAutoSnapshot = new Map<string, number>();
+  // "board|actor" -> when a baseline was saved for that writer (see beforeSync)
+  const baselines = new Map<string, number>();
 
   async function store(boardId: string, doc: Y.Doc) {
     const state = Buffer.from(Y.encodeStateAsUpdate(doc));
@@ -208,6 +217,14 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
         throw Object.assign(new Error(`rejected: ${r.reason}`), { code: CLOSE_REJECTED, reason: "rejected" });
       }
       stats.accepted++;
+      // Before someone's first change (per 10 min), keep the state as it was:
+      // "revert everything X did" restores their widgets from it.
+      const bKey = `${documentName}|${context.actorKey}`;
+      if (r.changes.some((c) => c.kind === "widget") && Date.now() - (baselines.get(bKey) ?? 0) > AUTO_SNAPSHOT_MS) {
+        baselines.set(bKey, Date.now());
+        const pre = Y.encodeStateAsUpdate(document);
+        void saveSnapshot(documentName, pre, getWidgetsMap(document).size, null, null, "baseline").catch(() => {});
+      }
       for (const c of r.changes) {
         if (c.kind !== "widget") continue;
         const key = `${documentName}|${context.actorKey}|${c.id}`;
@@ -252,24 +269,27 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
 
   async function maybeAutoSnapshot(boardId: string, doc: Y.Doc, state: Buffer) {
     if (!lastAutoSnapshot.has(boardId)) {
-      const r = await db.one<{ t: Date | null }>("SELECT max(created_at) AS t FROM board_snapshots WHERE board_id = $1", [boardId]);
+      const r = await db.one<{ t: Date | null }>("SELECT max(created_at) AS t FROM board_snapshots WHERE board_id = $1 AND kind = 'auto'", [boardId]);
       lastAutoSnapshot.set(boardId, r?.t ? r.t.getTime() : 0);
     }
     if (Date.now() - lastAutoSnapshot.get(boardId)! < AUTO_SNAPSHOT_MS) return;
     lastAutoSnapshot.set(boardId, Date.now());
-    await saveSnapshot(boardId, state, getWidgetsMap(doc).size, null, null);
+    await saveSnapshot(boardId, state, getWidgetsMap(doc).size, null, null, "auto");
     await db.query(
-      `DELETE FROM board_snapshots WHERE board_id = $1 AND created_by IS NULL AND label IS NULL AND id NOT IN (
-         SELECT id FROM board_snapshots WHERE board_id = $1 AND created_by IS NULL AND label IS NULL ORDER BY created_at DESC LIMIT $2)`,
+      `DELETE FROM board_snapshots WHERE board_id = $1 AND kind = 'auto' AND id NOT IN (
+         SELECT id FROM board_snapshots WHERE board_id = $1 AND kind = 'auto' ORDER BY created_at DESC LIMIT $2)`,
       [boardId, AUTO_SNAPSHOTS_KEPT],
     );
+    // baselines only matter for a while (reverting recent vandalism)
+    await db.query("DELETE FROM board_snapshots WHERE board_id = $1 AND kind = 'baseline' AND created_at < now() - interval '14 days'", [boardId]);
   }
 
-  async function saveSnapshot(boardId: string, state: Uint8Array, widgetCount: number, label: string | null, userId: string | null) {
+  type SnapshotKind = "auto" | "manual" | "baseline" | "backup";
+  async function saveSnapshot(boardId: string, state: Uint8Array, widgetCount: number, label: string | null, userId: string | null, kind: SnapshotKind) {
     const id = newId();
     await db.query(
-      "INSERT INTO board_snapshots (id, board_id, state, widget_count, label, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
-      [id, boardId, Buffer.from(state), widgetCount, label, userId],
+      "INSERT INTO board_snapshots (id, board_id, state, widget_count, label, created_by, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [id, boardId, Buffer.from(state), widgetCount, label, userId, kind],
     );
     return id;
   }
@@ -282,9 +302,9 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     return row ? new Uint8Array(row.state) : Y.encodeStateAsUpdate(new Y.Doc());
   }
 
-  async function snapshotNow(boardId: string, label: string | null, userId: string | null) {
+  async function snapshotNow(boardId: string, label: string | null, userId: string | null, kind: SnapshotKind = "manual") {
     const state = await currentState(boardId);
-    return saveSnapshot(boardId, state, getWidgetsMap(docFromState(state)).size, label, userId);
+    return saveSnapshot(boardId, state, getWidgetsMap(docFromState(state)).size, label, userId, kind);
   }
 
   /**
@@ -294,7 +314,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   async function restore(boardId: string, snapshotId: string, userId: string) {
     const snap = await db.one<{ state: Buffer }>("SELECT state FROM board_snapshots WHERE id = $1 AND board_id = $2", [snapshotId, boardId]);
     if (!snap) return null;
-    const backupId = await snapshotNow(boardId, "復元前の状態", userId);
+    const backupId = await snapshotNow(boardId, "復元前の状態", userId, "backup");
     const source = docFromState(new Uint8Array(snap.state));
     const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId }, userId, guestId: null, actorKey: `u:${userId}`, displayName: "", ipHash: "" } satisfies SyncContext);
     let stats: ReturnType<typeof restoreInto> | null = null;
@@ -306,6 +326,50 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       await conn.disconnect();
     }
     return { backupId, ...stats! };
+  }
+
+  /**
+   * Undo everything one person (user or guest) did on a board, optionally
+   * only since a time: widgets they created are removed, widgets they changed
+   * or deleted come back as they were just before their first change (from
+   * the baseline snapshot). Applied as one forward change, like a restore.
+   */
+  async function revertActor(boardId: string, actorKey: string, byUserId: string, since?: Date) {
+    await flushChanges();
+    const rows = await db.query<{ widget_id: string; first_at: Date }>(
+      "SELECT widget_id, first_at FROM board_changes WHERE board_id = $1 AND actor_key = $2 AND last_at >= $3 AND reverted_at IS NULL",
+      [boardId, actorKey, since ?? new Date(0)],
+    );
+    if (!rows.length) return { restored: 0, removed: 0, backupId: null };
+    const from = since ?? new Date(Math.min(...rows.map((r) => r.first_at.getTime())));
+    const base = await db.one<{ state: Buffer }>(
+      "SELECT state FROM board_snapshots WHERE board_id = $1 AND created_at <= $2 ORDER BY created_at DESC LIMIT 1",
+      [boardId, from],
+    );
+    const baseDoc = base ? docFromState(new Uint8Array(base.state)) : docFromState(Y.encodeStateAsUpdate(new Y.Doc()));
+    const backupId = await snapshotNow(boardId, "一括取り消しの前", byUserId, "backup");
+    const counts = { restored: 0, removed: 0 };
+    const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId: byUserId }, userId: byUserId, guestId: null, actorKey: `u:${byUserId}`, displayName: "", ipHash: "" } satisfies SyncContext);
+    try {
+      await conn.transact((doc) => {
+        const tw = getWidgetsMap(doc);
+        const bw = getWidgetsMap(baseDoc);
+        for (const { widget_id: id } of rows) {
+          const was = bw.get(id);
+          if (was) {
+            tw.set(id, cloneWidgetMap(was));
+            counts.restored++;
+          } else if (tw.has(id)) {
+            tw.delete(id);
+            counts.removed++;
+          }
+        }
+      });
+    } finally {
+      await conn.disconnect();
+    }
+    await db.query("UPDATE board_changes SET reverted_at = now() WHERE board_id = $1 AND actor_key = $2 AND reverted_at IS NULL", [boardId, actorKey]);
+    return { ...counts, backupId };
   }
 
   /** Persist every open board now (shutdown). */
@@ -320,7 +384,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned };
+  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor };
 }
 
 export type Sync = ReturnType<typeof createSync>;

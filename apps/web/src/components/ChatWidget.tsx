@@ -1,10 +1,10 @@
 /** Chat widget: a room per widget (room id = widget id). Messages live on the server, not in the board doc. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WidgetData } from "@hiroba/shared";
-import { boardApi, errorMessage, type ChatMessage } from "../api.ts";
+import { boardApi, errorMessage, moderationApi, type ChatMessage } from "../api.ts";
 import { useBoard, useServerEvents } from "../board-context.tsx";
 import { ICON, Ico, TOOL_ICONS } from "../icons.tsx";
-import { IconSend, IconX } from "@tabler/icons-react";
+import { IconFlag, IconSend, IconX } from "@tabler/icons-react";
 
 const time = (iso: string) => {
   const d = new Date(iso);
@@ -115,6 +115,26 @@ export function ChatWidget({ w }: { w: WidgetData }) {
           <div key={m.id} className={`chat-msg${m.userId && m.userId === meId ? " mine" : ""}`}>
             <div className="chat-meta">
               <strong>{m.author}</strong> <span className="muted">{time(m.createdAt)}</span>
+              {board?.online && !canDelete(m) && (meId || board?.user) && (
+                <button
+                  className="chat-del"
+                  aria-label="通報"
+                  title="通報"
+                  onClick={async () => {
+                    const reason = prompt("通報の理由 (ボードのオーナーに届きます)");
+                    if (!reason?.trim()) return;
+                    try {
+                      await moderationApi.report(board!.boardId, { messageId: m.id }, reason.trim());
+                      setError("");
+                      alert("通報しました");
+                    } catch (e) {
+                      setError(errorMessage(e));
+                    }
+                  }}
+                >
+                  <Ico icon={IconFlag} size={14} />
+                </button>
+              )}
               {canDelete(m) && (
                 <button
                   className="chat-del"

@@ -6,6 +6,7 @@ import type { Sync } from "../sync.ts";
 import { atLeast, boardAccess, policyOf, ROLE_RANK, type BoardRole, type BoardRow } from "../access.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId, newToken, sha256 } from "../ids.ts";
+import type { Secrets } from "../secrets.ts";
 
 const title = z.string().trim().min(1).max(120);
 // private / link (M1); public-view (M2, a public page at /s/<slug>);
@@ -38,7 +39,7 @@ export const boardJson = (b: BoardRow, role: BoardRole) => ({
   updatedAt: b.updated_at,
 });
 
-export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Config) {
+export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Config, secrets: Secrets) {
   async function access(boardId: string, userId: string | null, min: BoardRole) {
     const a = await boardAccess(db, boardId, userId);
     if (!a) fail(404, "not_found", "ボードが見つからないか、アクセス権がありません");
@@ -68,6 +69,8 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
   app.get("/api/boards/:id", async (req) => {
     const { id } = parse(idParam, req.params);
     const a = await access(id, req.user?.id ?? null, "viewer");
+    if (a.role !== "owner" && (await sync.isBanned(id, { userId: req.user?.id ?? null, guestId: req.guest?.id ?? null, ipHash: secrets.ipHash(req.ip) })))
+      fail(403, "banned", "このボードには参加できません");
     return { board: boardJson(a.board, a.role) };
   });
 

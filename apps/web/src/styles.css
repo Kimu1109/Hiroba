@@ -167,7 +167,8 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
   .toolbar .sep { width: 1px; height: auto; margin: 4px 2px; }
   .zoombar { bottom: calc(72px + env(safe-area-inset-bottom)); }
   .hud { bottom: calc(72px + env(safe-area-inset-bottom)); }
-  .inspector { left: 8px; right: 8px; width: auto; top: auto; bottom: calc(72px + env(safe-area-inset-bottom)); max-height: 45vh; overflow: auto; }
+  /* under the top bar: at the bottom it covered the lower half of the canvas, where people tap */
+  .inspector { left: 8px; right: 8px; width: auto; top: 56px; bottom: auto; max-height: 38vh; overflow: auto; padding: 8px; gap: 6px; }
   .settings, .settings-toggle { display: none; }
   button { min-height: 40px; }
 }
@@ -369,3 +370,12 @@ button.ghost { border-color: transparent; background: transparent; font-size: 20
   .topbar button, .topbar .button { padding: 0 8px; }
   .guest-name { max-width: 22vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* ---------- moderation ---------- */
+.dialog.wide { width: min(680px, 100%); }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; flex-wrap: wrap; }
+.tabs button { border: none; }
+.badge { font-size: 11px; background: #fef3c7; color: #92400e; border-radius: 999px; padding: 1px 8px; }
+.quote { display: block; color: var(--muted); border-left: 3px solid var(--line); padding-left: 8px; margin-top: 4px; white-space: pre-wrap; }
+.list li.report { align-items: flex-start; }
+.badge.done { background: #e2e8f0; color: #475569; }

@@ -10,7 +10,7 @@ import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
 import { runScenario } from "./scenarios.ts";
-import { api, errorMessage, type Board, type Guest, type User } from "./api.ts";
+import { api, errorMessage, moderationApi, type Board, type Guest, type User } from "./api.ts";
 import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
@@ -18,6 +18,7 @@ import { UserMenu } from "./components/UserMenu.tsx";
 import { RichTools } from "./components/RichTools.tsx";
 import { preloadRichEditor, useActiveEditor } from "./richtext.tsx";
 import { HistoryDialog } from "./components/HistoryDialog.tsx";
+import { ModerationDialog } from "./components/ModerationDialog.tsx";
 import { Minimap } from "./components/Minimap.tsx";
 import { Toc } from "./components/Toc.tsx";
 import { Reflow } from "./components/Reflow.tsx";
@@ -51,6 +52,8 @@ import {
   IconStackFront,
   IconTrash,
   IconUser,
+  IconShieldCheck,
+  IconFlag,
   IconZoomScan,
 } from "@tabler/icons-react";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
@@ -166,6 +169,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [moderationOpen, setModerationOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [minimapOpen, setMinimapOpen] = useState(() => window.innerWidth >= 768);
   const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
@@ -381,6 +385,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <span className="long">履歴</span>
           </button>
         )}
+        {!bench && !publicMode && user && (board.role === "owner" || user.isAdmin) && (
+          <button className="history-btn" onClick={() => setModerationOpen(true)} title="ボードの管理 (書き込み・通報・締め出し)" aria-label="管理">
+            <Ico icon={IconShieldCheck} />
+            <span className="long">管理</span>
+          </button>
+        )}
         {!bench && !publicMode && user && (
           <button className="share" onClick={() => setShareOpen(true)}>
             <Ico icon={IconShare} />
@@ -579,6 +589,23 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               {selected.every((w) => w.locked) ? "ロック解除" : "ロック"}
             </button>
             )}
+            {one && board.role !== "owner" && one.createdBy !== userId && !bench && (
+              <button
+                onClick={async () => {
+                  const reason = prompt("通報の理由 (ボードのオーナーに届きます)");
+                  if (!reason?.trim()) return;
+                  try {
+                    await moderationApi.report(board.id, { widgetId: one.id }, reason.trim());
+                    setToast({ text: "通報しました。ありがとうございます" });
+                  } catch (e) {
+                    setToast({ text: errorMessage(e), error: true });
+                  }
+                }}
+              >
+                <Ico icon={IconFlag} />
+                通報
+              </button>
+            )}
             <button
               className="danger"
               onClick={() => {
@@ -602,6 +629,18 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           frameTitle={(id) => (store.widgets.get(id)?.props.title as string) || "無題のフレーム"}
           onClose={() => setShareOpen(false)}
           onBoardChange={onBoardChange}
+        />
+      )}
+      {moderationOpen && (
+        <ModerationDialog
+          board={board}
+          onClose={() => setModerationOpen(false)}
+          onJump={(id) => {
+            setModerationOpen(false);
+            setSelection(new Set([id]));
+            apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: id });
+          }}
+          onDone={(text) => setToast({ text })}
         />
       )}
       {historyOpen && <HistoryDialog board={board} onClose={() => setHistoryOpen(false)} onRestored={(text) => setToast({ text })} />}

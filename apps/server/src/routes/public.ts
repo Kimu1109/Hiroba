@@ -18,10 +18,11 @@ import type { Sync } from "../sync.ts";
 import { boardAccess, type BoardRow } from "../access.ts";
 import { fail, parse } from "../http.ts";
 import { boardJson, SLUG_RE } from "./boards.ts";
+import type { Secrets } from "../secrets.ts";
 
 export const TOP_BOARD = "topBoardId";
 
-export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Config) {
+export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Config, secrets: Secrets) {
   const bySlug = (slug: string) => db.one<BoardRow>("SELECT * FROM boards WHERE slug = $1 AND deleted_at IS NULL", [slug]);
   const isPublic = (b: BoardRow) => b.visibility === "public-view" || b.visibility === "public-edit";
 
@@ -39,6 +40,8 @@ export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: C
     // members may preview a board's page before it is public
     const a = b && (await boardAccess(db, b.id, req.user?.id ?? null));
     if (!b || !a || (!isPublic(b) && !req.user)) fail(404, "not_found", "ページが見つかりません");
+    if (a!.role !== "owner" && (await sync.isBanned(b!.id, { userId: req.user?.id ?? null, guestId: req.guest?.id ?? null, ipHash: secrets.ipHash(req.ip) })))
+      fail(403, "banned", "このページには参加できません");
     return { board: boardJson(b!, a!.role) };
   });
 

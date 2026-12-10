@@ -22,7 +22,7 @@ export function historyRoutes(app: FastifyInstance, db: Db, sync: Sync) {
     const rows = await db.query<{ id: string; label: string | null; widget_count: number; created_at: Date; author: string | null }>(
       `SELECT s.id, s.label, s.widget_count, s.created_at, u.display_name AS author
          FROM board_snapshots s LEFT JOIN users u ON u.id = s.created_by
-        WHERE s.board_id = $1 ORDER BY s.created_at DESC LIMIT 200`,
+        WHERE s.board_id = $1 AND s.kind <> 'baseline' ORDER BY s.created_at DESC LIMIT 200`,
       [id],
     );
     return {
@@ -35,7 +35,7 @@ export function historyRoutes(app: FastifyInstance, db: Db, sync: Sync) {
     const { id } = parse(idParam, req.params);
     const { label } = parse(z.object({ label: z.string().trim().min(1).max(100) }), req.body);
     await access(id, user.id, "editor");
-    return { snapshot: { id: await sync.snapshotNow(id, label, user.id) } };
+    return { snapshot: { id: await sync.snapshotNow(id, label, user.id, "manual") } };
   });
 
   app.post("/api/boards/:id/snapshots/:sid/restore", async (req) => {

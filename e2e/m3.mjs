@@ -96,6 +96,38 @@ await O.waitForTimeout(500);
 if ((await O.locator(".w-sticky").count()) !== before) throw new Error("a sticky outside the guest area reached the owner");
 ok("a sticky placed outside the guest area was refused by the server");
 
+// ---- moderation ----
+// the guest reports the owner's frame
+await G.getByRole("button", { name: "そこへ移動" }).tap();
+await G.waitForTimeout(700);
+await G.getByRole("button", { name: "拡大" }).tap(); // out of the low-zoom canvas view
+await G.waitForTimeout(400);
+await G.locator(".frame-title", { hasText: "ゲストのエリア" }).tap();
+await G.getByRole("button", { name: "通報" }).tap();
+await G.locator(".toast", { hasText: "通報しました" }).waitFor();
+ok("a guest reported a widget");
+
+O.on("dialog", (d) => d.accept(d.type() === "prompt" ? "荒らし" : undefined));
+await O.getByRole("button", { name: "管理" }).click();
+const mod = O.getByRole("dialog", { name: "ボードの管理" });
+await mod.getByRole("tab", { name: /通報 \(1\)/ }).click();
+await mod.getByText("ゆうき").first().waitFor();
+await mod.getByRole("button", { name: "対応済み" }).click();
+await mod.getByText("未対応の通報はありません").waitFor();
+await mod.getByRole("tab", { name: "最近の書き込み" }).click();
+const row = mod.locator("li", { hasText: "ゆうき" });
+await shot(O, "m3-3-moderation");
+await row.getByRole("button", { name: "取り消す" }).click();
+await O.locator(".toast", { hasText: "書き込みを取り消しました" }).waitFor();
+await O.waitForFunction(() => ![...document.querySelectorAll(".w-sticky")].some((e) => e.textContent?.includes("ゲストより")), null, { timeout: 5000 });
+ok("the owner saw the report and reverted everything the guest wrote");
+
+await row.getByRole("button", { name: "締め出す" }).click();
+await O.locator(".toast", { hasText: "締め出しました" }).waitFor();
+await G.getByText("参加できません").waitFor({ timeout: 8000 });
+ok("the owner banned the guest; their page now says they cannot join");
+await shot(G, "m3-4-banned");
+
 if (errors.length) {
   console.error("browser errors:\n" + errors.join("\n"));
   process.exit(1);

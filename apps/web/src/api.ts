@@ -165,4 +165,52 @@ export const boardApi = {
     call<{ restored: { removed: number; replaced: number; added: number } }>("POST", `/api/boards/${enc(boardId)}/snapshots/${enc(id)}/restore`),
 };
 
+export interface Actor {
+  actorKey: string;
+  name: string;
+  guest: boolean;
+  widgets: number;
+  created: number;
+  /** everything this writer did has been reverted */
+  reverted: boolean;
+  firstAt: string;
+  lastAt: string;
+}
+
+export interface Report {
+  id: string;
+  boardId: string;
+  boardTitle: string;
+  widgetId: string | null;
+  messageId: string | null;
+  message: { body: string; author: string } | null;
+  reporter: string;
+  reason: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface Ban {
+  id: string;
+  type: "user" | "guest" | "ip";
+  label: string;
+  reason: string;
+  createdAt: string;
+  until: string | null;
+}
+
+export const moderationApi = {
+  activity: (boardId: string) => call<{ actors: Actor[] }>("GET", `/api/boards/${enc(boardId)}/activity`),
+  revert: (boardId: string, actorKey: string, deleteMessages: boolean) =>
+    call<{ reverted: { restored: number; removed: number; messages: number } }>("POST", `/api/boards/${enc(boardId)}/revert`, { actorKey, deleteMessages }),
+  ban: (boardId: string, actorKey: string, includeIp: boolean, reason: string) =>
+    call<{ ok: true; ipBanned: boolean }>("POST", `/api/boards/${enc(boardId)}/bans`, { actorKey, includeIp, reason }),
+  bans: (boardId: string) => call<{ bans: Ban[] }>("GET", `/api/boards/${enc(boardId)}/bans`),
+  unban: (boardId: string, banId: string) => call("DELETE", `/api/boards/${enc(boardId)}/bans/${enc(banId)}`),
+  report: (boardId: string, target: { widgetId?: string; messageId?: string }, reason: string) =>
+    call("POST", `/api/boards/${enc(boardId)}/reports`, { ...target, reason }),
+  reports: (boardId: string) => call<{ reports: Report[] }>("GET", `/api/boards/${enc(boardId)}/reports`),
+  setReport: (id: string, status: "resolved" | "dismissed" | "open") => call("PATCH", `/api/reports/${enc(id)}`, { status }),
+};
+
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

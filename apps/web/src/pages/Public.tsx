@@ -13,12 +13,21 @@ export function PublicPage({ slug }: { slug: string }) {
   const [generation, setGeneration] = useState(0);
   const { guest, ready, setGuest } = useGuest(board, user);
 
-  useEffect(() => {
+  const load = () =>
     api.publicBoard(slug).then(
-      (r) => setBoard(r.board),
-      (e) => setError({ status: e instanceof ApiError ? e.status : 0, message: errorMessage(e) }),
+      (r) => {
+        setBoard(r.board);
+        setError(null);
+        return true;
+      },
+      (e) => {
+        setError({ status: e instanceof ApiError ? e.status : 0, message: errorMessage(e) });
+        return false;
+      },
     );
-  }, [slug, user?.id]);
+  useEffect(() => {
+    void load();
+  }, [slug, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error)
     return (
@@ -48,7 +57,10 @@ export function PublicPage({ slug }: { slug: string }) {
       }}
       publicMode
       onBoardChange={setBoard}
-      onAccessLost={() => location.reload()}
+      onAccessLost={async () => {
+        // re-check access through the API (a reload could loop on a refused connection)
+        if (await load()) setGeneration((n) => n + 1);
+      }}
     />
   );
 }

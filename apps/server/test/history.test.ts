@@ -67,8 +67,9 @@ describe("history", () => {
 
     // the state before the restore was kept, so the restore can be undone
     const list = await owner.req("GET", `/api/boards/${boardId}/snapshots`);
-    expect(list.json.snapshots.map((s: { label: string }) => s.label)).toEqual(["復元前の状態", "初版"]);
-    expect(list.json.snapshots[0].widgetCount).toBe(2);
+    const labelled = list.json.snapshots.filter((s: { label: string | null }) => s.label !== null);
+    expect(labelled.map((s: { label: string }) => s.label)).toEqual(["復元前の状態", "初版"]);
+    expect(labelled[0].widgetCount).toBe(2);
   });
 
   it("restores a board nobody has open (stored state)", async () => {

@@ -21,6 +21,7 @@ import { createSync, type Sync } from "./sync.ts";
 import { Secrets } from "./secrets.ts";
 import { Guests, GUEST_COOKIE, type Guest } from "./guests.ts";
 import { guestRoutes } from "./routes/guest.ts";
+import { moderationRoutes } from "./routes/moderation.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
 import { assetRoutes } from "./routes/assets.ts";
@@ -120,10 +121,11 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     };
   });
 
-  const pages = publicRoutes(app, db, sync, config);
+  const pages = publicRoutes(app, db, sync, config, secrets);
   authRoutes(app, auth, config, db, async () => (await pages.topBoard())?.slug ?? null);
   guestRoutes(app, guests, secrets, config);
-  boardRoutes(app, db, sync, config);
+  moderationRoutes(app, db, sync, secrets);
+  boardRoutes(app, db, sync, config, secrets);
   assetRoutes(app, db, config);
   historyRoutes(app, db, sync);
   chatRoutes(app, db, sync, secrets);
