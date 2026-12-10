@@ -35,6 +35,7 @@ import { transferRoutes } from "./routes/transfer.ts";
 import { oidcRoutes } from "./routes/oidc.ts";
 import { templateRoutes } from "./routes/templates.ts";
 import { commentRoutes } from "./routes/comments.ts";
+import { publishRoutes } from "./routes/publish.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
@@ -148,6 +149,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   transferRoutes(app, db, sync, config);
   templateRoutes(app, db, sync);
   commentRoutes(app, db, sync, secrets);
+  publishRoutes(app, db, sync, secrets);
   oidcRoutes(app, db, auth, config);
 
   // ---- web app ----

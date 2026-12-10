@@ -15,9 +15,11 @@ import type { Guests } from "./guests.ts";
 import type { Secrets } from "./secrets.ts";
 import type { Db } from "./db.ts";
 import type { Auth } from "./auth.ts";
-import { boardAccess, policyOf } from "./access.ts";
+import { boardAccess, policyOf, seesPublished } from "./access.ts";
 
 export interface SyncContext {
+  /** owner or invited member (not just someone the visibility lets in) */
+  member: boolean;
   actor: Actor;
   /** null for anonymous viewers and guests */
   userId: string | null;
@@ -149,7 +151,10 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       if (coolingDown(actorKey, ...(user ? [] : [`ip:${ipHash}`]))) throw new Error("cooling down after rejected updates");
       const access = await boardAccess(db, documentName, user?.id ?? null);
       if (!access) throw new Error("no access");
+      // draft mode: visitors get the published version over HTTP, never the live document
+      if (seesPublished(access)) throw new Error("draft");
       const ctx: SyncContext = {
+        member: access.member,
         actor: { role: access.role, userId: user?.id ?? guest?.id ?? "anonymous" },
         userId: user?.id ?? null,
         guestId: guest?.id ?? null,
@@ -331,7 +336,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     if (!snap) return null;
     const backupId = await snapshotNow(boardId, "復元前の状態", userId, "backup");
     const source = docFromState(new Uint8Array(snap.state));
-    const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId }, userId, guestId: null, actorKey: `u:${userId}`, displayName: "", ipHash: "" } satisfies SyncContext);
+    const conn = await hocuspocus.openDirectConnection(boardId, { member: true, actor: { role: "owner", userId }, userId, guestId: null, actorKey: `u:${userId}`, displayName: "", ipHash: "" } satisfies SyncContext);
     let stats: ReturnType<typeof restoreInto> | null = null;
     try {
       await conn.transact((doc) => {
@@ -375,7 +380,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     const baseDoc = base ? docFromState(new Uint8Array(base.state)) : docFromState(Y.encodeStateAsUpdate(new Y.Doc()));
     const backupId = await snapshotNow(boardId, "一括取り消しの前", byUserId, "backup");
     const counts = { restored: 0, removed: 0 };
-    const conn = await hocuspocus.openDirectConnection(boardId, { actor: { role: "owner", userId: byUserId }, userId: byUserId, guestId: null, actorKey: `u:${byUserId}`, displayName: "", ipHash: "" } satisfies SyncContext);
+    const conn = await hocuspocus.openDirectConnection(boardId, { member: true, actor: { role: "owner", userId: byUserId }, userId: byUserId, guestId: null, actorKey: `u:${byUserId}`, displayName: "", ipHash: "" } satisfies SyncContext);
     try {
       await conn.transact((doc) => {
         const tw = getWidgetsMap(doc);

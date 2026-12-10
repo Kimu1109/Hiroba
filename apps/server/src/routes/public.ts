@@ -42,7 +42,7 @@ export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: C
     if (!b || !a || (!isPublic(b) && !req.user)) fail(404, "not_found", "ページが見つかりません");
     if (a!.role !== "owner" && (await sync.isBanned(b!.id, { userId: req.user?.id ?? null, guestId: req.guest?.id ?? null, ipHash: secrets.ipHash(req.ip) })))
       fail(403, "banned", "このページには参加できません");
-    return { board: boardJson(b!, a!.role) };
+    return { board: boardJson(b!, a!.role, a!.member) };
   });
 
   // ---- server-rendered HTML ----
@@ -55,7 +55,9 @@ export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: C
   async function sendPage(reply: FastifyReply, b: BoardRow, path: string) {
     const html = await template();
     if (!html) return reply.code(404).send({ error: "not_found" });
-    const outline = boardOutline(docFromState(await sync.currentState(b.id)));
+    // draft mode: the page shows (and search engines read) the published version only
+    const state = b.publish_mode === "draft" ? ((b.published_state as Buffer | null) ?? new Uint8Array()) : await sync.currentState(b.id);
+    const outline = boardOutline(docFromState(state));
     const text = outline.sections.flatMap((s) => [s.title, ...s.texts]).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
     const description = text.length > 160 ? `${text.slice(0, 157)}…` : text;
     const url = `${config.publicUrl}${path}`;

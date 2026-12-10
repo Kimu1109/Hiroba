@@ -537,3 +537,9 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
   .comments-panel { left: 8px; right: 8px; width: auto; top: auto; bottom: calc(128px + env(safe-area-inset-bottom)); max-height: 45vh; }
   .comment-card { width: min(320px, calc(100vw - 16px)); }
 }
+
+/* ---------- draft / publish (D11, M4) ---------- */
+.publish-btn { gap: 6px; white-space: nowrap; }
+.publish-mode { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.publish-mode legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+.status-published { background: #ede9fe; color: #5b21b6; }

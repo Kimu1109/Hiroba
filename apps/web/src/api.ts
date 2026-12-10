@@ -42,6 +42,13 @@ export interface Board {
   visibility: "private" | "team" | "link" | "public-view" | "public-edit";
   slug: string | null;
   guestPolicy: GuestPolicy;
+  /** D11: live (edits show at once) or draft (visitors see the last published version) */
+  publishMode: "live" | "draft";
+  publishedAt: string | null;
+  /** you are a visitor of a board in draft mode: you see the published version */
+  publishedView: boolean;
+  /** draft mode, members: the board has edits the public page does not show yet */
+  unpublishedChanges?: boolean;
   ownerId: string;
   role: BoardRole;
   createdAt: string;
@@ -358,6 +365,17 @@ export const commentsApi = {
   resolve: (boardId: string, threadId: string, resolved: boolean) => call("PATCH", cpath(boardId, `/${encodeURIComponent(threadId)}`), { resolved }),
   remove: (boardId: string, threadId: string, commentId: string) => call("DELETE", cpath(boardId, `/${encodeURIComponent(threadId)}/${encodeURIComponent(commentId)}`)),
   read: (boardId: string) => call("POST", cpath(boardId, "/read")),
+};
+
+export const publishApi = {
+  setMode: (boardId: string, mode: "live" | "draft") => call<{ board: Board }>("PUT", `/api/boards/${encodeURIComponent(boardId)}/publish-mode`, { mode }),
+  publish: (boardId: string) => call<{ board: Board }>("POST", `/api/boards/${encodeURIComponent(boardId)}/publish`),
+  /** the published document (a Yjs update) */
+  async state(boardId: string): Promise<Uint8Array> {
+    const r = await fetch(`/api/boards/${encodeURIComponent(boardId)}/published`, { credentials: "same-origin" });
+    if (!r.ok) throw new ApiError(r.status, "not_published", r.status === 404 ? "まだ公開されていません" : `HTTP ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  },
 };
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

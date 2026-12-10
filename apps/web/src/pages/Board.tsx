@@ -71,6 +71,6 @@ export function BoardPage({ id }: { id: string }) {
 /** /bench?n=5000 — a generated local board for performance checks (no server). */
 export function BenchPage() {
   const n = Number(new URLSearchParams(location.search).get("n") ?? 5000);
-  const board: Board = { id: "bench", title: `bench ${n}`, visibility: "private", slug: null, guestPolicy: { canEdit: false, canChat: false, canUploadImage: false, canSetDisplayName: false, editableFrameIds: [], canEditOthers: false }, ownerId: "bench", role: "owner", createdAt: "", updatedAt: "" };
+  const board: Board = { id: "bench", title: `bench ${n}`, visibility: "private", slug: null, guestPolicy: { canEdit: false, canChat: false, canUploadImage: false, canSetDisplayName: false, editableFrameIds: [], canEditOthers: false }, publishMode: "live", publishedAt: null, publishedView: false, ownerId: "bench", role: "owner", createdAt: "", updatedAt: "" };
   return <BoardView board={board} user={null} bench={n} onBoardChange={() => {}} onAccessLost={() => {}} />;
 }

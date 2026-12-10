@@ -350,4 +350,14 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "0009_publish_mode",
+    sql: `
+      -- D11: "live" pages show every edit at once; "draft" pages show visitors the last published version (M4)
+      ALTER TABLE boards ADD COLUMN publish_mode text NOT NULL DEFAULT 'live' CHECK (publish_mode IN ('live', 'draft'));
+      ALTER TABLE boards ADD COLUMN published_state bytea;
+      ALTER TABLE boards ADD COLUMN published_at timestamptz;
+      ALTER TABLE boards ADD COLUMN published_by text REFERENCES users(id) ON DELETE SET NULL;
+    `,
+  },
 ];

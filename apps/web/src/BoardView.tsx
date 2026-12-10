@@ -10,7 +10,7 @@ import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
 import { runScenario } from "./scenarios.ts";
-import { api, errorMessage, moderationApi, type Board, type Guest, type User } from "./api.ts";
+import { api, errorMessage, moderationApi, publishApi, type Board, type Guest, type User } from "./api.ts";
 import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
@@ -50,6 +50,7 @@ import {
   IconPlayerPlay,
   IconPresentation,
   IconMessageDots,
+  IconWorldUpload,
   IconPlus,
   IconShare,
   IconSquare,
@@ -116,6 +117,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const userId = user?.id ?? guest?.id ?? "anonymous";
   const [sessionKey, setSessionKey] = useState(0);
   const [status, setStatus] = useState<SyncStatus>("connecting");
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const lostRef = useRef(onAccessLost);
   lostRef.current = onAccessLost;
@@ -126,6 +129,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         board: board.id,
         userId,
         serverUrl: bench ? null : syncUrl(),
+        published: board.publishedView ? () => publishApi.state(board.id) : undefined,
         seed: bench ? (doc) => seedBench(doc, bench, userId) : undefined,
         onStatus: setStatus,
         onRejected: (reason) => {
@@ -136,7 +140,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         onAuthFailed: (reason) => lostRef.current(reason),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionKey, board.id, userId, bench],
+    [sessionKey, board.id, userId, bench, board.publishedView],
   );
   useEffect(() => () => session.destroy(), [session]);
 
@@ -300,6 +304,31 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     [board.id, board.role, user, guest, board.guestPolicy, canEdit, bench, session],
   );
 
+  // ---- draft mode (D11): edits since the last "公開する" ----
+  const canPublish = !bench && board.publishMode === "draft" && !board.publishedView && isMemberEditor && !publicMode;
+  const [unpublished, setUnpublished] = useState(!!board.unpublishedChanges);
+  const [publishing, setPublishing] = useState(false);
+  useEffect(() => {
+    if (!canPublish) return;
+    // any change once the board is loaded counts (ours or someone else's)
+    const offEvents = session.onEvent((e) => e.type === "published" && setUnpublished(false));
+    const offStore = store.subscribe(() => statusRef.current === "synced" && setUnpublished(true));
+    return () => (offEvents(), offStore());
+  }, [canPublish, session, store]);
+  const publishNow = async () => {
+    setPublishing(true);
+    try {
+      const r = await publishApi.publish(board.id);
+      onBoardChange({ ...board, ...r.board });
+      setUnpublished(false);
+      setToast({ text: "公開しました" });
+    } catch (e) {
+      setToast({ text: errorMessage(e), error: true });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   // ---- comments ----
   const comments = useComments({ boardId: board.id, online: !bench, me: user?.id ?? guest?.id ?? null, loggedIn: !!user, onEvent: session.onEvent });
   const canComment = !!user || (isGuest && !!guest && policy.canChat);
@@ -452,6 +481,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               {viewMode ? "閲覧" : "編集"}
               モード
             </span>
+          </button>
+        )}
+        {canPublish && (
+          <button className={`publish-btn${unpublished ? " primary" : ""}`} onClick={publishNow} disabled={publishing} title={unpublished ? "公開ページに反映していない変更があります" : "公開ページは最新です"}>
+            <Ico icon={IconWorldUpload} />
+            {publishing ? "公開中…" : unpublished ? "公開する" : "公開済み"}
           </button>
         )}
         {!bench && !reflow && (
@@ -894,7 +929,7 @@ function Hud({ stats, total, camera }: { stats: { rendered: number; mode: string
   );
 }
 
-const statusLabel = (s: SyncStatus) => ({ local: "ローカル", connecting: "接続中…", synced: "保存済み", offline: "オフライン" })[s];
+const statusLabel = (s: SyncStatus) => ({ local: "ローカル", connecting: "接続中…", synced: "保存済み", offline: "オフライン", published: "公開中の版" })[s];
 export const typeLabel = (t: string) =>
   (({ sticky: "付箋", text: "テキスト", shape: "図形", image: "画像", button: "ボタン", frame: "フレーム", ink: "手描き", connector: "矢印", chat: "チャット", calendar: "カレンダー", embed: "埋め込み" }) as Record<string, string>)[t] ?? t;
 

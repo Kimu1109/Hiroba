@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage, type Board, type GuestPolicy, type Invite, type Member } from "../api.ts";
+import { api, errorMessage, publishApi, type Board, type GuestPolicy, type Invite, type Member } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
@@ -68,6 +68,19 @@ export function ShareDialog({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // optimistic: the radio moves at once, the server's answer (with the publish time) follows
+  const setPublishMode = async (mode: "live" | "draft") => {
+    const before = board;
+    onBoardChange({ ...board, publishMode: mode });
+    setError("");
+    try {
+      onBoardChange({ ...board, ...(await publishApi.setMode(board.id, mode)).board });
+    } catch (err) {
+      onBoardChange(before);
+      setError(errorMessage(err));
+    }
+  };
 
   const run = (fn: () => Promise<unknown>) => async () => {
     setError("");
@@ -171,6 +184,35 @@ export function ShareDialog({
             <button onClick={() => copy(boardUrl, "board")}>{copied === "board" ? "コピーしました" : "リンクをコピー"}</button>
           </div>
           {board.visibility === "private" && <p className="small muted">非公開のボードは、メンバー以外がこのリンクを開いても見られません。</p>}
+          {isOwner && (board.visibility === "public-view" || board.visibility === "link" || board.visibility === "team") && (
+            <fieldset className="publish-mode">
+              <legend>メンバー以外への見せ方</legend>
+              <label className="row">
+                <input
+                  type="radio"
+                  name="publish-mode"
+                  checked={board.publishMode === "live"}
+                  onChange={() => setPublishMode("live")}
+                />
+                ライブ: 編集がそのまま見える
+              </label>
+              <label className="row">
+                <input
+                  type="radio"
+                  name="publish-mode"
+                  checked={board.publishMode === "draft"}
+                  onChange={() => setPublishMode("draft")}
+                />
+                下書き: 「公開する」を押したときの状態だけが見える
+              </label>
+              {board.publishMode === "draft" && (
+                <p className="small muted">
+                  {board.publishedAt ? `${new Date(board.publishedAt).toLocaleString()} に公開した版を表示中。` : ""}
+                  編集者は上部の「公開する」で今の状態を反映できます。
+                </p>
+              )}
+            </fieldset>
+          )}
         </section>
 
         {isOwner && board.visibility === "public-edit" && (

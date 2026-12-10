@@ -20,7 +20,12 @@ export interface BoardRow {
 export interface Access {
   board: BoardRow;
   role: BoardRole;
+  /** owner or invited member (false: access only through the board's visibility) */
+  member: boolean;
 }
+
+/** Draft mode (D11): people who are not members see the last published version, never the live board. */
+export const seesPublished = (a: Access) => a.board.publish_mode === "draft" && !a.member;
 
 /**
  * Role of `userId` (null = not logged in) on a board, or null for no access.
@@ -29,19 +34,19 @@ export interface Access {
 export async function boardAccess(db: Db, boardId: string, userId: string | null): Promise<Access | null> {
   const board = await db.one<BoardRow>("SELECT * FROM boards WHERE id = $1 AND deleted_at IS NULL", [boardId]);
   if (!board) return null;
-  if (userId && board.owner_id === userId) return { board, role: "owner" };
+  if (userId && board.owner_id === userId) return { board, role: "owner", member: true };
   if (userId) {
     const m = await db.one<{ role: BoardRole }>("SELECT role FROM board_members WHERE board_id = $1 AND user_id = $2", [boardId, userId]);
-    if (m) return { board, role: m.role };
+    if (m) return { board, role: m.role, member: true };
   }
   switch (board.visibility) {
     case "link":
     case "public-view":
-      return { board, role: "viewer" };
+      return { board, role: "viewer", member: false };
     case "public-edit":
-      return { board, role: "guest" };
+      return { board, role: "guest", member: false };
     case "team":
-      return userId ? { board, role: "viewer" } : null;
+      return userId ? { board, role: "viewer", member: false } : null;
     default:
       return null;
   }

@@ -27,12 +27,16 @@ const slug = z.string().trim().toLowerCase().regex(SLUG_RE, "英小文字・数�
 const memberRole = z.enum(["editor", "viewer"]);
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
-export const boardJson = (b: BoardRow, role: BoardRole) => ({
+export const boardJson = (b: BoardRow, role: BoardRole, member = true) => ({
   id: b.id,
   title: b.title,
   visibility: b.visibility,
   slug: b.slug,
   guestPolicy: policyOf(b).guestPolicy,
+  publishMode: (b.publish_mode as "live" | "draft" | undefined) ?? "live",
+  publishedAt: (b.published_at as Date | null | undefined) ?? null,
+  /** this person sees the published version, not the live board (draft mode, not a member) */
+  publishedView: b.publish_mode === "draft" && !member,
   ownerId: b.owner_id,
   role,
   createdAt: b.created_at,
@@ -71,7 +75,13 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
     const a = await access(id, req.user?.id ?? null, "viewer");
     if (a.role !== "owner" && (await sync.isBanned(id, { userId: req.user?.id ?? null, guestId: req.guest?.id ?? null, ipHash: secrets.ipHash(req.ip) })))
       fail(403, "banned", "このボードには参加できません");
-    return { board: boardJson(a.board, a.role) };
+    const board = boardJson(a.board, a.role, a.member);
+    if (board.publishMode === "draft" && a.member) {
+      // members: are there edits the page does not show yet?
+      const d = await db.one<{ updated_at: Date }>("SELECT updated_at FROM board_docs WHERE board_id = $1", [id]);
+      return { board: { ...board, unpublishedChanges: !!d && (!board.publishedAt || d.updated_at > board.publishedAt) } };
+    }
+    return { board };
   });
 
   app.patch("/api/boards/:id", async (req) => {
@@ -88,6 +98,8 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
     if ((nextVisibility === "public-view" || nextVisibility === "public-edit") && !nextSlug)
       fail(400, "slug_required", "公開ページにするには URL (スラッグ) を決めてください");
     const nextPolicy = body.guestPolicy ? { ...policyOf(a.board).guestPolicy, ...body.guestPolicy } : null;
+    if (nextVisibility === "public-edit" && a.board.publish_mode === "draft")
+      fail(400, "draft_mode", "下書きモードのボードは「公開・誰でも編集」にできません。先にライブに戻してください");
     let b: BoardRow | undefined;
     try {
       [b] = await db.query<BoardRow>(

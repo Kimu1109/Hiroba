@@ -12,7 +12,7 @@ import { HocuspocusProvider } from "@hocuspocus/provider";
 import * as Y from "yjs";
 import { BoardStore } from "./store.ts";
 
-export type SyncStatus = "local" | "connecting" | "synced" | "offline";
+export type SyncStatus = "local" | "connecting" | "synced" | "offline" | "published";
 
 export interface SessionOptions {
   board: string;
@@ -20,6 +20,8 @@ export interface SessionOptions {
   /** ws(s)://host/sync — the session cookie authenticates. null = local only (bench). */
   serverUrl: string | null;
   seed?: (doc: Y.Doc) => void;
+  /** Read-only copy of the published version (draft mode, D11), loaded over HTTP instead of a live connection. */
+  published?: () => Promise<Uint8Array>;
   onRejected(reason: string): void;
   onStatus(s: SyncStatus): void;
   /** The server closed this board for us (e.g. our access changed). */
@@ -53,6 +55,18 @@ export function openSession(o: SessionOptions): Session {
     return () => void listeners.delete(fn);
   };
   const emit = (e: ServerEvent) => listeners.forEach((l) => l(e));
+  if (o.published) {
+    o.onStatus("connecting");
+    o.published().then(
+      (state) => {
+        Y.applyUpdate(doc, state);
+        o.onStatus("published");
+        emit({ type: "synced" });
+      },
+      (e) => o.onAuthFailed?.(e instanceof Error ? e.message : String(e)),
+    );
+    return { doc, store: new BoardStore(doc, o.userId), provider: null, onEvent, destroy: () => doc.destroy() };
+  }
   if (!o.serverUrl) {
     o.seed?.(doc);
     o.onStatus("local");

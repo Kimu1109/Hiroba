@@ -167,6 +167,40 @@ await O.getByRole("button", { name: "解決済みにする" }).click();
 await O.locator(".comment-pin").waitFor({ state: "detached" });
 ok("the pin follows the sticky when it moves, and resolving hides it");
 
+// ---- draft mode: visitors see the published version until the editor publishes ----
+const { board: db } = await owner.api("POST", "/api/boards", { title: "お知らせページ" });
+await owner.api("PATCH", `/api/boards/${db.id}`, { visibility: "public-view", slug: `news-${run}` });
+await O.goto(`${URL}/b/${db.id}`);
+await O.waitForSelector(".status-synced");
+await O.keyboard.press("n");
+await O.mouse.click(700, 450);
+await O.keyboard.type("第1報");
+await O.mouse.click(200, 800);
+await O.getByRole("button", { name: "共有" }).click();
+await O.getByLabel("下書き: 「公開する」を押したときの状態だけが見える").check();
+await O.getByText(/に公開した版を表示中/).waitFor();
+await O.getByRole("dialog", { name: "共有" }).getByRole("button", { name: "閉じる" }).click();
+
+const visitor = await context("visitor", { viewport: { width: 1200, height: 800 } });
+const V = visitor.page;
+await V.goto(`${URL}/s/news-${run}`);
+await V.locator(".w-sticky", { hasText: "第1報" }).waitFor();
+// the owner adds something: the page does not show it yet
+await O.keyboard.press("n");
+await O.mouse.click(1000, 450);
+await O.keyboard.type("第2報 (下書き)");
+await O.mouse.click(200, 800);
+await O.getByRole("button", { name: "公開する" }).waitFor();
+await V.reload();
+await V.locator(".w-sticky", { hasText: "第1報" }).waitFor();
+if (await V.locator(".w-sticky", { hasText: "第2報" }).count()) throw new Error("visitor saw a draft");
+await O.getByRole("button", { name: "公開する" }).click();
+await O.getByRole("button", { name: "公開済み" }).waitFor();
+await V.reload();
+await V.locator(".w-sticky", { hasText: "第2報" }).waitFor();
+await shot(V, "m4-4-published");
+ok("in draft mode visitors see the published version until the editor publishes");
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;
