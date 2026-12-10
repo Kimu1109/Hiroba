@@ -4,7 +4,7 @@
 セルフホスト型の共同編集キャンバス兼サイトビルダー。
 
 - 設計書: [docs/DESIGN.md](docs/DESIGN.md)
-- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md)
+- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md) / [M4 (発表・型・やりとり)](docs/M4-NOTES.md)
 - ライセンス: [MIT](LICENSE)
 
 ## できること
@@ -22,6 +22,10 @@
 - 埋め込み (YouTube・Vimeo・Google マップ、ほかのページはリンクカード)。URL を貼り付けるだけで置ける
 - 外部カレンダー (Google カレンダー・iCloud・CalDAV) との双方向同期
 - ボードの書き出し・読み込み (.zip)、管理画面 (ユーザー・ボード・通報・設定)、OpenID Connect によるシングルサインオン
+- **プレゼン**: フレームを 1 枚ずつ全画面のスライドとして発表 (順番は目次で並べ替え)
+- **テンプレート**: かんばん・ふりかえり・議事録・イベント告知サイトから始める。自分のボードをサーバー内のテンプレートとして公開したり、複製したりもできる
+- **コメント**: 部品や場所にピンを立てて相談。返信・解決・未読数
+- **下書きモード**: 公開ページなどを「公開する」を押したときの状態だけ見せる。静的サイト (index.html と画像の zip) としての書き出しも
 
 ## 自分のサーバーで動かす (Docker Compose)
 
@@ -109,7 +113,7 @@ http://localhost:5173 を開きます (API と同期は http://localhost:3000 �
 | `npm test` | 単体・結合テスト。PostgreSQL を使い、テストごとに一時データベースを作って消します (接続先は `TEST_DATABASE_URL`、既定は `postgres://hiroba:hiroba@127.0.0.1:5432/hiroba`。データベース作成権限が必要) |
 | `npm run typecheck` | 型チェック |
 | `npm start` | ビルドしてから、本番と同じ 1 プロセス構成で起動 |
-| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2・M3 の確認は `node e2e/m2.mjs` / `node e2e/m3.mjs` |
+| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2〜M4 の確認は `node e2e/m2.mjs` / `node e2e/m3.mjs` / `node e2e/m4.mjs` |
 | `node bench/render-bench.mjs` / `npx tsx bench/sync-bench.ts` | 描画・同期のベンチマーク |
 
 構成:
