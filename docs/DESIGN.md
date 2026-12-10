@@ -1,6 +1,6 @@
-# Hiroba 設計書 (v1.5)
+# Hiroba 設計書 (v1.6)
 
-> ステータス: **M4 実装済み**。実装メモ: [M0-REPORT.md](M0-REPORT.md) / [M1-NOTES.md](M1-NOTES.md) / [M2-NOTES.md](M2-NOTES.md) / [M3-NOTES.md](M3-NOTES.md) / [M4-NOTES.md](M4-NOTES.md)。
+> ステータス: **M5 実装済み**。実装メモ: [M0-REPORT.md](M0-REPORT.md) / [M1-NOTES.md](M1-NOTES.md) / [M2-NOTES.md](M2-NOTES.md) / [M3-NOTES.md](M3-NOTES.md) / [M4-NOTES.md](M4-NOTES.md) / [M5-NOTES.md](M5-NOTES.md)。
 > 本書で「仮定」と書いた箇所は、未確認のまま置いた前提であり、変わる可能性がある。
 
 ## 0. 決定事項
@@ -49,6 +49,10 @@
 | D40 | コメント (M4) | **部品 (追従) か場所に付くスレッド。DB に保存し、ボード文書には入れない** | 書ける人はチャットと同じ。解決はスレッドの発言者・編集者・オーナー、削除は本人・オーナー・管理者。未読は人ごとの既読時刻で数える |
 | D41 | 下書きモード (D11 の実装, M4) | **メンバー (オーナーと招待された人) はライブ、それ以外は最後に「公開する」を押した版** | メンバー以外のライブ文書への接続はサーバーが拒否し、公開済みの版を HTTP で渡す。切り替え時に即公開。公開・誰でも編集とは併用不可 |
 | D42 | 静的サイト書き出し (M4) | **index.html 1 枚 + 画像の zip。フレームごとの節を縦に並べた読み物** | ボタンはページ内リンク。下書きモードなら公開済みの版。ボード由来の文字はエスケープ、色・大きさは検査してから出力 |
+| D43 | Google の変更通知 (M5) | **events.watch のチャネルをリンクごとに開き、通知はチャネルのトークン (ハッシュで照合) で本物か確かめる** | PUBLIC_URL が https のときだけ。期限の 1 日前に張り替え、解除で停止。通知があっても 30 分ごとの取得は残す |
+| D44 | 繰り返し予定の 1 回だけの変更 (M5) | **Google はその回 (インスタンス) を直接変更。CalDAV は同じファイルに RECURRENCE-ID の上書き / EXDATE を書き込む** | ファイルのほかの内容は残す。1 回だけの変更ではシリーズ全体の ETag で衝突判定しない |
+| D45 | 外部プラグイン (§8 の実装, M5) | **管理者が導入する zip (manifest.json + index.html)。sandbox="allow-scripts" の iframe + 配信時 CSP (sandbox・通信なし) で隔離し、postMessage (hiroba-plugin/1) で自分の部品のデータだけを読み書き** | データは JSON 32KB まで、サーバーが検証。フォーム・ポップアップ・同一オリジンは使えない |
+| D46 | 1 コンテナ構成 (旧「SQLite モード」, M5) | **SQLite ではなく PGlite (WebAssembly 版 PostgreSQL をアプリ内で動かす)。DATABASE_URL 未設定なら DATA_DIR/db** | 同じ SQL のまま動き、全テストを両方のデータベースで実行。接続は 1 本なので小規模向け。docker-compose.lite.yml |
 
 ---
 
@@ -494,8 +498,8 @@ interface WidgetDefinition<P> {
 }
 ```
 
-- v1 は **リポジトリ内の組み込みウィジェットのみ**。
-- 将来、外部プラグインを許す場合は sandboxed iframe + postMessage API とする (任意 JS を同一オリジンで実行しない)。
+- 組み込みウィジェットは上の定義で増やす。
+- **外部プラグイン (M5, D45)**: sandboxed iframe + postMessage API (任意 JS を同一オリジンで実行しない)。作り方は `plugins/README.md`。
 
 ---
 
@@ -566,13 +570,13 @@ services:
 ```
 
 標準構成は上記 (PostgreSQL + ローカルファイル + Caddy) とする (D4)。
-**SQLite 単一コンテナモード** は需要があれば M4 以降で提供する。
+**1 コンテナ構成 (M5, D46)**: `docker-compose.lite.yml` は app + Caddy だけで、データベースはアプリ内の PGlite (データは /data/db)。小規模・低トラフィック向け。
 
 ### 11.2 設定 (環境変数の例)
 
 `PUBLIC_URL`, `ASSETS_URL`(任意: 画像用の別ドメイン, D12), `DATABASE_URL`, `DATA_DIR`, `ALLOW_SIGNUP`, `MAX_UPLOAD_MB`, `IMPORT_MAX_MB`,
 `APP_SECRET`(任意: 未設定なら生成して DB に保存), `NG_WORDS`, `EMBED_ALLOWED_HOSTS`, `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_NAME` / `OIDC_ALLOW_SIGNUP`,
-`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`(カレンダー同期, 任意)。説明はリポジトリの `.env.example`。S3 などの外部ストレージは未実装 (画像は `DATA_DIR`)
+`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`(カレンダー同期, 任意)。`DATABASE_URL` は `postgres://...` か `pglite:<ディレクトリ>` (未設定なら `pglite:DATA_DIR/db`, D46)。説明はリポジトリの `.env.example`。S3 などの外部ストレージは未実装 (画像は `DATA_DIR`)
 
 ### 11.3 バックアップ・更新
 
@@ -599,7 +603,7 @@ services:
 
 ## 12. 開発マイルストーン
 
-M0 (技術検証)、M1 (MVP)、M2、M3、M4 は完了。
+M0 (技術検証)、M1 (MVP)、M2、M3、M4、M5 は完了。
 
 | フェーズ | 内容 | 完了条件 |
 |---|---|---|
@@ -608,7 +612,8 @@ M0 (技術検証)、M1 (MVP)、M2、M3、M4 は完了。
 | **M2** 整理と部品・サイト化 ✅ | frame、connector、chat (ウィジェット毎ルーム)、calendar (ボード内)、ミニマップ、目次、**公開ビュー** (`public-view`, slug, SSR/OGP, スマホ向けリフロー表示)、スナップショット | 作ったボードを公開サイトとして見せられる |
 | **M3** 公開編集と連携 ✅ | `team`/`public-edit`、匿名ゲスト、モデレーション一式、**外部カレンダー双方向同期**、embed、エクスポート、管理画面、OIDC | 誰でも書ける公開ボードを安全に運用できる |
 | **M4** 発表・型・やりとり ✅ | プレゼンモード、テンプレート (組み込み・共有・複製)、コメント、公開ページの下書きモード (D11)、静的サイト書き出し | 作ったボードで発表でき、型から始められ、ボード上で相談でき、公開のタイミングを選べる |
-| M5+ | 外部プラグイン、SQLite モード、Google の変更通知 (webhook)、繰り返し予定の例外編集、コメントの通知・メンション、発表者画面 | — |
+| **M5** 持ち越し分 ✅ | Google の変更通知 (webhook)、繰り返し予定の 1 回だけの変更、外部プラグイン、1 コンテナ構成 (PGlite) | M4 で範囲外にしたものがすべて動く |
+| M6+ | コメントの通知・メンション、発表者画面、繰り返し予定の「この回以降」の変更、プラグインの配布 | — |
 
 ---
 

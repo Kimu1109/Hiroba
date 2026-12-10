@@ -4,7 +4,7 @@
 セルフホスト型の共同編集キャンバス兼サイトビルダー。
 
 - 設計書: [docs/DESIGN.md](docs/DESIGN.md)
-- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md) / [M4 (発表・型・やりとり)](docs/M4-NOTES.md)
+- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md) / [M4 (発表・型・やりとり)](docs/M4-NOTES.md) / [M5 (通知・繰り返し・プラグイン・1 コンテナ)](docs/M5-NOTES.md)
 - ライセンス: [MIT](LICENSE)
 
 ## できること
@@ -26,6 +26,8 @@
 - **テンプレート**: かんばん・ふりかえり・議事録・イベント告知サイトから始める。自分のボードをサーバー内のテンプレートとして公開したり、複製したりもできる
 - **コメント**: 部品や場所にピンを立てて相談。返信・解決・未読数
 - **下書きモード**: 公開ページなどを「公開する」を押したときの状態だけ見せる。静的サイト (index.html と画像の zip) としての書き出しも
+- **プラグイン**: 管理者が追加した部品 (他の人が作ったもの) を置ける。プラグインはボードから切り離された環境で動く ([作り方](plugins/README.md))
+- 外部カレンダーは Google 側の変更も数秒で反映 (https で公開しているとき)。繰り返し予定のその回だけの変更・削除にも対応
 
 ## 自分のサーバーで動かす (Docker Compose)
 
@@ -40,6 +42,7 @@ cd hiroba && cp .env.example .env
 ```
 
 `.env` の `HIROBA_DOMAIN` (例: `hiroba.example.com`) と `POSTGRES_PASSWORD` (長いランダムな文字列) を設定してから起動します。
+小さなサイトなら、`.env` で `COMPOSE_FILE=docker-compose.lite.yml` の行を有効にすると、PostgreSQL のコンテナなし (アプリと Caddy だけ) で動きます (`POSTGRES_PASSWORD` は不要)。データベースはアプリに組み込まれ (PGlite)、画像と同じボリュームに保存されます。
 
 ```bash
 docker compose up -d
@@ -70,7 +73,7 @@ HTTPS の証明書は Caddy が自動で取得・更新します (サーバー�
 ./scripts/backup.sh
 ```
 
-`./backups/hiroba-<日時>.tar` にデータベースと画像を保存し、直近 14 個を残します。毎日自動で取るには cron に登録します (例は `scripts/backup.sh` の先頭にあります)。
+`./backups/hiroba-<日時>.tar` にデータベースと画像を保存し、直近 14 個を残します (1 コンテナ構成では、コピーの間の数秒アプリを止めます)。毎日自動で取るには cron に登録します (例は `scripts/backup.sh` の先頭にあります)。
 
 ```bash
 ./scripts/restore.sh backups/hiroba-20261210-031700.tar
@@ -86,7 +89,7 @@ git pull && docker compose up -d --build
 
 ## 開発
 
-Node.js 22 以上と PostgreSQL が必要です。
+Node.js 22 以上が必要です。PostgreSQL は任意で、`DATABASE_URL` を設定しなければ組み込みのデータベース (`DATA_DIR/db`) を使います。
 
 ```bash
 npm install
@@ -110,10 +113,10 @@ http://localhost:5173 を開きます (API と同期は http://localhost:3000 �
 
 | コマンド | 内容 |
 |---|---|
-| `npm test` | 単体・結合テスト。PostgreSQL を使い、テストごとに一時データベースを作って消します (接続先は `TEST_DATABASE_URL`、既定は `postgres://hiroba:hiroba@127.0.0.1:5432/hiroba`。データベース作成権限が必要) |
+| `npm test` | 単体・結合テスト。PostgreSQL を使い、テストごとに一時データベースを作って消します (接続先は `TEST_DATABASE_URL`、既定は `postgres://hiroba:hiroba@127.0.0.1:5432/hiroba`。データベース作成権限が必要)。`TEST_DB=pglite npm test` なら PostgreSQL なしで、組み込みデータベースで同じテストを実行 |
 | `npm run typecheck` | 型チェック |
 | `npm start` | ビルドしてから、本番と同じ 1 プロセス構成で起動 |
-| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2〜M4 の確認は `node e2e/m2.mjs` / `node e2e/m3.mjs` / `node e2e/m4.mjs` |
+| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2〜M5 の確認は `node e2e/m2.mjs` 〜 `node e2e/m5.mjs` |
 | `node bench/render-bench.mjs` / `npx tsx bench/sync-bench.ts` | 描画・同期のベンチマーク |
 
 構成:
@@ -123,6 +126,7 @@ packages/shared   ボードのデータモデル、スキーマ、書き込み�
 apps/server       Fastify (REST API) + Hocuspocus (/sync の WebSocket) + Web アプリの配信、PostgreSQL
 apps/server/src/calsync   外部カレンダー同期 (Google / CalDAV、iCalendar)
 apps/web          React クライアント (キャンバス、ログイン、ボード一覧、共有、管理画面)
+plugins/          プラグインの作り方と見本
 e2e/  bench/      通し確認とベンチマーク
 ```
 
