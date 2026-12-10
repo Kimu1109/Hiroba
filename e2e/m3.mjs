@@ -147,6 +147,23 @@ await O.locator(".embed-card").filter({ hasText: "example.com" }).waitFor();
 await shot(O, "m3-5-embed");
 ok("an ordinary link is shown as a link card from the server's preview");
 
+// ---- external calendars (the sandbox has no route to iCloud: the dialog must say so plainly) ----
+await O.keyboard.press("Escape");
+await O.keyboard.press("c");
+await O.mouse.click(1150, 450);
+await O.getByRole("button", { name: "外部カレンダー" }).click();
+const links = O.getByRole("dialog", { name: "外部カレンダー" });
+await links.getByRole("button", { name: "iCloud をつなぐ" }).waitFor();
+if (await links.getByRole("button", { name: /Google/ }).count()) throw new Error("Google button shown although Google is not configured");
+await links.getByRole("button", { name: "iCloud をつなぐ" }).click();
+await links.getByLabel("Apple ID (メールアドレス)").fill("someone@icloud.com");
+await links.getByLabel("App 用パスワード").fill("abcd-efgh-ijkl-mnop");
+await shot(O, "m3-6-calendar-links");
+await links.getByRole("button", { name: "ログインしてカレンダーを探す" }).click();
+await links.locator(".error").waitFor({ timeout: 30000 });
+await links.getByRole("button", { name: "閉じる" }).click();
+ok("the calendar widget offers iCloud / CalDAV linking and reports connection problems");
+
 // ---- export, then import as a new board ----
 await O.getByRole("button", { name: "管理" }).click();
 await O.getByRole("tab", { name: "書き出し" }).click();
@@ -171,7 +188,7 @@ await O.getByLabel("新しいユーザーのメールアドレス").fill(`staff-
 await O.getByLabel("新しいユーザーの表示名").fill("スタッフ");
 await O.getByRole("button", { name: "ユーザーを追加" }).click();
 const setupUrl = await O.locator(".fresh-invite input").inputValue();
-await shot(O, "m3-6-admin");
+await shot(O, "m3-7-admin");
 ok("the admin added a user and got a set-up link");
 
 const staff = await context("staff");

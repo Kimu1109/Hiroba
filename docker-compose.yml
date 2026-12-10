@@ -23,6 +23,8 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_NAME: ${OIDC_NAME:-}
       OIDC_ALLOW_SIGNUP: ${OIDC_ALLOW_SIGNUP:-true}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768}
     volumes:
       - app-data:/data

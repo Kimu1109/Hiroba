@@ -33,6 +33,8 @@ import { publicRoutes } from "./routes/public.ts";
 import { embedRoutes } from "./routes/embed.ts";
 import { transferRoutes } from "./routes/transfer.ts";
 import { oidcRoutes } from "./routes/oidc.ts";
+import { calendarLinkRoutes } from "./routes/calendar-links.ts";
+import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
 
 export interface HirobaServer {
@@ -42,6 +44,7 @@ export interface HirobaServer {
   guests: Guests;
   secrets: Secrets;
   sync: Sync;
+  calendars: CalendarSync;
   close(): Promise<void>;
 }
 
@@ -60,6 +63,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   if (applied.length) app.log.info({ applied }, "database migrated");
 
   const sync = createSync(db, auth, guests, secrets, (msg, extra) => app.log.warn(extra ?? {}, msg));
+  const calendars = new CalendarSync(db, secrets, config, (boardId, calendarId) => sync.broadcast(boardId, { type: "calendar", calendarId }));
 
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1, fields: 2 } });
@@ -136,7 +140,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   assetRoutes(app, db, config);
   historyRoutes(app, db, sync);
   chatRoutes(app, db, sync, secrets);
-  calendarRoutes(app, db, sync);
+  calendarRoutes(app, db, sync, calendars);
+  calendarLinkRoutes(app, db, calendars, config);
   embedRoutes(app, db, config);
   transferRoutes(app, db, sync, config);
   oidcRoutes(app, db, auth, config);
@@ -210,6 +215,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
 
   // housekeeping
   const purge = setInterval(() => auth.purgeExpired().catch(() => {}), 6 * 3600_000);
+  calendars.start();
 
   return {
     app,
@@ -218,8 +224,10 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     guests,
     secrets,
     sync,
+    calendars,
     async close() {
       clearInterval(purge);
+      await calendars.stop();
       // 1. save every open board now (edits may be waiting in the save debounce)
       await sync.storeAll();
       // 2. drop clients; Hocuspocus stores and unloads each board as its last connection leaves

@@ -8,7 +8,8 @@ import type { WidgetData } from "@hiroba/shared";
 import { boardApi, errorMessage, type CalendarEvent } from "../api.ts";
 import { useBoard, useServerEvents } from "../board-context.tsx";
 import { ICON, Ico, TOOL_ICONS } from "../icons.tsx";
-import { IconChevronLeft, IconChevronRight, IconDownload, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
+import { IconBrandGoogle, IconCalendarShare, IconChevronLeft, IconChevronRight, IconCloud, IconDownload, IconPlus, IconRepeat, IconTrash, IconX } from "@tabler/icons-react";
+import { CalendarLinksDialog } from "./CalendarLinksDialog.tsx";
 
 const DAY = 86_400_000;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -38,6 +39,7 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<{ event?: CalendarEvent; day?: Date } | null>(null);
+  const [linksOpen, setLinksOpen] = useState(false);
 
   const days = useMemo(() => {
     if (view === "week") {
@@ -102,6 +104,11 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
               <Ico icon={IconDownload} size={ICON.small} />
             </a>
           )}
+          {board?.online && canEdit && (
+            <button onClick={() => setLinksOpen(true)} title="外部カレンダー (Google / iCloud)" aria-label="外部カレンダー">
+              <Ico icon={IconCalendarShare} size={ICON.small} />
+            </button>
+          )}
         </span>
       </div>
       {error && <div className="error small">{error}</div>}
@@ -130,7 +137,8 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
                 )}
               </div>
               {list.slice(0, max).map((e) => (
-                <button key={e.id} className={`cal-ev${e.allDay ? " allday" : ""}`} onClick={() => setDialog({ event: e })} title={e.title}>
+                <button key={e.id} className={`cal-ev${e.allDay ? " allday" : ""}${e.source ? " ext" : ""}`} onClick={() => setDialog({ event: e })} title={e.title}>
+                  {e.source && <Ico icon={e.readOnly ? IconRepeat : e.source === "google" ? IconBrandGoogle : IconCloud} size={11} className="cal-src" />}
                   {!e.allDay && <span className="cal-time">{hm(new Date(e.startsAt))}</span>} {e.title}
                 </button>
               ))}
@@ -145,7 +153,7 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
           <EventDialog
             event={dialog.event}
             day={dialog.day}
-            canEdit={canEdit}
+            canEdit={canEdit && !dialog.event?.readOnly}
             onClose={() => setDialog(null)}
             onSave={async (e, id) => {
               await boardApi.saveEvent(board.boardId, calId, e, id);
@@ -158,6 +166,9 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
           />,
           document.body,
         )}
+      {linksOpen &&
+        board &&
+        createPortal(<CalendarLinksDialog boardId={board.boardId} calId={calId} onClose={() => setLinksOpen(false)} onChanged={() => void load()} />, document.body)}
     </div>
   );
 }
@@ -248,6 +259,7 @@ function EventDialog({
           メモ
           <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} readOnly={readOnly} />
         </label>
+        {event?.readOnly && <p className="small muted">繰り返しの予定です。変更は元のカレンダー (Google / iCloud など) で行ってください。</p>}
         {error && <p className="error">{error}</p>}
         {!readOnly && (
           <div className="row-between">

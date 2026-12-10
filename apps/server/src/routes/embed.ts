@@ -13,7 +13,7 @@ import { LinkPreviews, normaliseUrl } from "../linkpreview.ts";
 const MAX_PARALLEL = 4;
 
 export function embedRoutes(app: FastifyInstance, db: Db, config: Config) {
-  const previews = new LinkPreviews(db, config.dataDir, config.previewAllowPrivate === true);
+  const previews = new LinkPreviews(db, config.dataDir, config.allowPrivateFetch === true);
   // uncached fetches only: anyone can ask (public pages show cards too)
   const fetching = new RateLimiter(30, 10 * 60_000);
 

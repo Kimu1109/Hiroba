@@ -433,3 +433,19 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .sso-btn { min-height: 40px; gap: 8px; font-weight: 600; }
+
+/* ---------- external calendars (D32) ---------- */
+.cal-ev.ext { display: flex; align-items: center; gap: 3px; }
+.cal-src { flex: none; opacity: .7; }
+.cal-links { width: min(560px, 100%); }
+.cal-link { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.cal-link-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.cal-link-main strong { display: inline-flex; align-items: center; gap: 6px; }
+.cal-link-main .error { display: inline-flex; align-items: center; gap: 4px; }
+.cal-link-actions { display: flex; gap: 6px; }
+.cal-link-actions button { gap: 4px; }
+.cal-link-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.cal-link-add button { gap: 6px; min-height: 40px; }
+.cal-dav { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.cal-dav h3 { margin: 0; font-size: 15px; }
+.cal-pick { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }

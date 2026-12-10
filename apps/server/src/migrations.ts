@@ -285,4 +285,23 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "0006_calendar_sync",
+    sql: `
+      -- an occurrence of an external recurring series: read-only on the board
+      ALTER TABLE calendar_events ADD COLUMN recurring boolean NOT NULL DEFAULT false;
+      CREATE INDEX calendar_events_link ON calendar_events(link_id) WHERE link_id IS NOT NULL;
+      CREATE INDEX calendar_events_dirty ON calendar_events(link_id) WHERE dirty;
+      -- what sync overwrote when both sides changed (last writer wins, D6)
+      CREATE TABLE calendar_sync_log (
+        id         bigserial PRIMARY KEY,
+        link_id    text REFERENCES calendar_links(id) ON DELETE CASCADE,
+        event_id   text,
+        action     text NOT NULL,
+        detail     jsonb NOT NULL DEFAULT '{}',
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX calendar_sync_log_link ON calendar_sync_log(link_id, created_at DESC);
+    `,
+  },
 ];

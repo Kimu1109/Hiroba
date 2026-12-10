@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { editCalendarObject, newCalendarObject, readEvents, wallToUtc } from "../src/calsync/ics.ts";
+
+const wrap = (body: string) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", body.trim(), "END:VCALENDAR", ""].join("\r\n");
+const from = new Date("2026-01-01T00:00:00Z");
+const to = new Date("2027-01-01T00:00:00Z");
+
+describe("reading iCalendar", () => {
+  it("converts a time zone without a VTIMEZONE (IANA name) to UTC", () => {
+    const evs = readEvents(
+      wrap(`BEGIN:VEVENT
+UID:a1
+DTSTAMP:20261201T000000Z
+LAST-MODIFIED:20261202T030405Z
+DTSTART;TZID=Asia/Tokyo:20261224T190000
+DTEND;TZID=Asia/Tokyo:20261224T210000
+SUMMARY:忘年会\\, 二次会あり
+DESCRIPTION:駅前\\n集合
+END:VEVENT`),
+      from,
+      to,
+    );
+    expect(evs).toEqual([
+      {
+        uid: "a1", recurrenceId: null, title: "忘年会, 二次会あり", note: "駅前\n集合", allDay: false, recurring: false,
+        startsAt: new Date("2026-12-24T10:00:00Z"), endsAt: new Date("2026-12-24T12:00:00Z"), updated: new Date("2026-12-02T03:04:05Z"),
+      },
+    ]);
+  });
+
+  it("uses the VTIMEZONE in the file", () => {
+    const evs = readEvents(
+      wrap(`BEGIN:VTIMEZONE
+TZID:Custom/Plus9
+BEGIN:STANDARD
+DTSTART:19700101T000000
+TZOFFSETFROM:+0900
+TZOFFSETTO:+0900
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:a2
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Custom/Plus9:20260601T090000
+DURATION:PT30M
+SUMMARY:朝会
+END:VEVENT`),
+      from,
+      to,
+    );
+    expect(evs[0]).toMatchObject({ startsAt: new Date("2026-06-01T00:00:00Z"), endsAt: new Date("2026-06-01T00:30:00Z") });
+  });
+
+  it("reads all-day events, with or without DTEND", () => {
+    const evs = readEvents(
+      wrap(`BEGIN:VEVENT
+UID:d1
+DTSTAMP:20261201T000000Z
+DTSTART;VALUE=DATE:20260505
+DTEND;VALUE=DATE:20260507
+SUMMARY:連休
+END:VEVENT
+BEGIN:VEVENT
+UID:d2
+DTSTAMP:20261201T000000Z
+DTSTART;VALUE=DATE:20260510
+SUMMARY:一日
+END:VEVENT`),
+      from,
+      to,
+    );
+    expect(evs.map((e) => [e.uid, e.allDay, e.startsAt.toISOString(), e.endsAt.toISOString()])).toEqual([
+      ["d1", true, "2026-05-05T00:00:00.000Z", "2026-05-07T00:00:00.000Z"],
+      ["d2", true, "2026-05-10T00:00:00.000Z", "2026-05-11T00:00:00.000Z"],
+    ]);
+  });
+
+  it("expands a series in the window, honouring EXDATE and moved occurrences", () => {
+    const evs = readEvents(
+      wrap(`BEGIN:VEVENT
+UID:r1
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Asia/Tokyo:20261201T100000
+DTEND;TZID=Asia/Tokyo:20261201T110000
+RRULE:FREQ=WEEKLY;COUNT=4
+EXDATE;TZID=Asia/Tokyo:20261208T100000
+SUMMARY:定例
+END:VEVENT
+BEGIN:VEVENT
+UID:r1
+DTSTAMP:20261201T000000Z
+RECURRENCE-ID;TZID=Asia/Tokyo:20261215T100000
+DTSTART;TZID=Asia/Tokyo:20261215T150000
+DTEND;TZID=Asia/Tokyo:20261215T160000
+SUMMARY:定例 (時間変更)
+END:VEVENT`),
+      from,
+      to,
+    );
+    expect(evs.map((e) => [e.title, e.startsAt.toISOString(), e.recurring])).toEqual([
+      ["定例", "2026-12-01T01:00:00.000Z", true],
+      ["定例 (時間変更)", "2026-12-15T06:00:00.000Z", true],
+      ["定例", "2026-12-22T01:00:00.000Z", true],
+    ]);
+    expect(new Set(evs.map((e) => e.recurrenceId)).size).toBe(3);
+  });
+
+  it("stops at the end of the window for endless series", () => {
+    const evs = readEvents(
+      wrap(`BEGIN:VEVENT
+UID:daily
+DTSTAMP:20261201T000000Z
+DTSTART:20200101T000000Z
+DTEND:20200101T010000Z
+RRULE:FREQ=DAILY
+SUMMARY:毎日
+END:VEVENT`),
+      new Date("2026-12-01T00:00:00Z"),
+      new Date("2026-12-08T00:00:00Z"),
+    );
+    expect(evs.length).toBe(7);
+  });
+
+  it("handles DST in IANA zones", () => {
+    expect(wallToUtc(2026, 7, 1, 12, 0, 0, "America/New_York").toISOString()).toBe("2026-07-01T16:00:00.000Z");
+    expect(wallToUtc(2026, 1, 1, 12, 0, 0, "America/New_York").toISOString()).toBe("2026-01-01T17:00:00.000Z");
+    expect(wallToUtc(2026, 1, 1, 12, 0, 0, "Not/AZone").toISOString()).toBe("2026-01-01T12:00:00.000Z");
+  });
+});
+
+describe("writing iCalendar", () => {
+  const fields = { title: "打ち合わせ; 第1回", note: "資料: A, B", startsAt: new Date("2026-12-24T10:00:00Z"), endsAt: new Date("2026-12-24T11:00:00Z"), allDay: false };
+
+  it("round-trips a new event", () => {
+    const ics = newCalendarObject("u-1@hiroba", fields);
+    expect(ics).toContain("UID:u-1@hiroba");
+    expect(ics).toContain("SUMMARY:打ち合わせ\\; 第1回");
+    expect(readEvents(ics, from, to)[0]).toMatchObject({ uid: "u-1@hiroba", title: fields.title, note: fields.note, startsAt: fields.startsAt, endsAt: fields.endsAt, allDay: false });
+  });
+
+  it("edits in place and keeps unknown properties", () => {
+    const original = wrap(`BEGIN:VEVENT
+UID:keep
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Asia/Tokyo:20261224T190000
+DURATION:PT2H
+SUMMARY:old
+LOCATION:会議室A
+SEQUENCE:3
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-PT15M
+DESCRIPTION:reminder
+END:VALARM
+END:VEVENT`);
+    const edited = editCalendarObject(original, { ...fields, allDay: true, startsAt: new Date("2026-12-25T00:00:00Z"), endsAt: new Date("2026-12-26T00:00:00Z") });
+    expect(edited).toContain("LOCATION:会議室A");
+    expect(edited).toContain("BEGIN:VALARM");
+    expect(edited).toContain("SEQUENCE:4");
+    expect(edited).not.toContain("DURATION");
+    expect(readEvents(edited, from, to)[0]).toMatchObject({ title: fields.title, allDay: true, startsAt: new Date("2026-12-25T00:00:00Z"), endsAt: new Date("2026-12-26T00:00:00Z") });
+  });
+});

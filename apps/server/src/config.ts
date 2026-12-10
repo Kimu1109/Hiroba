@@ -40,8 +40,17 @@ export interface Config {
   embedHosts: string[];
   /** Single sign-on with an OpenID Connect provider (D31); null = off. */
   oidc: OidcConfig | null;
-  /** Tests only (never from the environment): let link previews reach loopback / private addresses. */
-  previewAllowPrivate?: boolean;
+  /** Google Calendar sync (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET); null = off. */
+  google: { clientId: string; clientSecret: string } | null;
+  /** Tests only (never from the environment): */
+  /** let link previews and CalDAV reach loopback / private addresses */
+  allowPrivateFetch?: boolean;
+  /** talk to a fake Google */
+  googleEndpoints?: { auth: string; token: string; api: string };
+  /** how often linked calendars are pulled (ms); 0 = never on a timer */
+  calendarPollMs?: number;
+  /** wait before pushing board edits (ms); -1 = only when asked */
+  calendarPushDelayMs?: number;
 }
 
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));
@@ -66,6 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     log: bool(env.LOG, true),
     appSecret: env.APP_SECRET ?? "",
     embedHosts: parseHostList(env.EMBED_ALLOWED_HOSTS),
+    google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null,
     oidc:
       env.OIDC_ISSUER && env.OIDC_CLIENT_ID
         ? {

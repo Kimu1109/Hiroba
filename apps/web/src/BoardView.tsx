@@ -148,6 +148,23 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     return () => clearTimeout(t);
   }, [toast]);
 
+  // back from Google's consent screen (calendar-links.ts): say how it went
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const r = q.get("calendar");
+    if (!r) return;
+    const msg: Record<string, string> = {
+      linked: "Google カレンダーをつなぎました。予定を読み込んでいます…",
+      cancelled: "Google カレンダーの接続をやめました",
+      forbidden: "このボードを編集する権限がないため、つなげませんでした",
+      wrong_user: "接続を始めた人と違うアカウントでログインしています",
+      failed: "Google カレンダーをつなげませんでした。もう一度試してください",
+    };
+    setToast({ text: msg[r] ?? msg.failed!, error: r !== "linked" });
+    q.delete("calendar");
+    history.replaceState(history.state, "", `${location.pathname}${q.size ? `?${q}` : ""}`);
+  }, []);
+
   const store = session.store;
   const storeVersion = useSyncExternalStore(
     useCallback((cb) => store.subscribe(cb), [store]),

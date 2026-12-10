@@ -121,7 +121,7 @@ describe("calendar", () => {
   it("escapes and folds ICS text", () => {
     const long = "あ".repeat(40);
     const ics = toIcs("c", [{ id: "e", title: `a;b,c\\d\n${long}`, starts_at: new Date("2026-01-01T00:00:00Z"), ends_at: new Date("2026-01-01T01:00:00Z"), all_day: false, note: "" }]);
-    expect(ics).toContain("SUMMARY:a\;b\\,c\\\\d\\n");
+    expect(ics).toContain("SUMMARY:a\\;b\\,c\\\\d\\n"); // RFC 5545: ; , \ and newlines are escaped
     for (const line of ics.split("\r\n")) expect(Buffer.byteLength(line)).toBeLessThanOrEqual(75);
     expect(ics).toContain("DTSTART:20260101T000000Z");
   });

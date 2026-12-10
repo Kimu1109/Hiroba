@@ -146,7 +146,37 @@ export interface CalendarEvent {
   endsAt: string;
   allDay: boolean;
   note: string;
+  /** set when the event comes from (or goes to) an external calendar */
+  source?: "google" | "caldav" | null;
+  /** occurrence of an external recurring series */
+  readOnly?: boolean;
 }
+
+export interface CalendarLink {
+  id: string;
+  provider: "google" | "caldav";
+  name: string;
+  privacyMode: "full" | "title" | "busy";
+  status: "ok" | "error" | "disconnected";
+  error: string | null;
+  lastSyncedAt: string | null;
+  mine: boolean;
+  accountName: string | null;
+}
+
+const linksPath = (boardId: string, calId: string) => `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/links`;
+export const calendarLinksApi = {
+  list: (boardId: string, calId: string) => call<{ links: CalendarLink[]; google: boolean }>("GET", linksPath(boardId, calId)),
+  googleStart: (boardId: string, calId: string, next: string) => call<{ url: string }>("POST", `${linksPath(boardId, calId)}/google`, { next }),
+  davDiscover: (boardId: string, calId: string, b: { url?: string; username: string; password: string }) =>
+    call<{ calendars: { url: string; name: string }[] }>("POST", `${linksPath(boardId, calId)}/caldav/discover`, b),
+  davLink: (boardId: string, calId: string, b: { url?: string; username: string; password: string; calendarUrl: string }) =>
+    call<{ id: string }>("POST", `${linksPath(boardId, calId)}/caldav`, b),
+  setPrivacy: (boardId: string, calId: string, linkId: string, privacyMode: CalendarLink["privacyMode"]) =>
+    call("PATCH", `${linksPath(boardId, calId)}/${enc(linkId)}`, { privacyMode }),
+  sync: (boardId: string, calId: string, linkId: string) => call<{ link: CalendarLink }>("POST", `${linksPath(boardId, calId)}/${enc(linkId)}/sync`),
+  remove: (boardId: string, calId: string, linkId: string) => call("DELETE", `${linksPath(boardId, calId)}/${enc(linkId)}`),
+};
 
 export interface Snapshot {
   id: string;

@@ -135,7 +135,7 @@ describe("/api/og", () => {
     await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
     siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
     t = await startServer();
-    open = await startServer({ previewAllowPrivate: true });
+    open = await startServer({ allowPrivateFetch: true });
   });
   afterAll(async () => {
     site.close();
