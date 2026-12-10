@@ -313,4 +313,41 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       CREATE INDEX boards_templates ON boards(template_at) WHERE template_at IS NOT NULL;
     `,
   },
+  {
+    id: "0008_comments",
+    sql: `
+      -- comment threads pinned to a widget (follows it) or to a point on the board (M4)
+      CREATE TABLE comment_threads (
+        id          text PRIMARY KEY,
+        board_id    text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id   text,
+        x           double precision NOT NULL,   -- world position (last known, for widget threads)
+        y           double precision NOT NULL,
+        resolved_at timestamptz,
+        resolved_by text REFERENCES users(id) ON DELETE SET NULL,
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        updated_at  timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX comment_threads_board ON comment_threads(board_id, updated_at DESC);
+      CREATE TABLE comments (
+        id          text PRIMARY KEY,
+        thread_id   text NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
+        board_id    text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        user_id     text REFERENCES users(id) ON DELETE SET NULL,
+        guest_id    text REFERENCES guests(id) ON DELETE SET NULL,
+        author_name text NOT NULL,
+        body        text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 2000),
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        deleted_at  timestamptz
+      );
+      CREATE INDEX comments_thread ON comments(thread_id, created_at);
+      -- where each member last read the board's comments (unread badge)
+      CREATE TABLE comment_reads (
+        board_id text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        user_id  text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        read_at  timestamptz NOT NULL,
+        PRIMARY KEY (board_id, user_id)
+      );
+    `,
+  },
 ];

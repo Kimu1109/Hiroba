@@ -22,6 +22,7 @@ import { ModerationDialog } from "./components/ModerationDialog.tsx";
 import { Minimap } from "./components/Minimap.tsx";
 import { Toc, tocFrames } from "./components/Toc.tsx";
 import { Presenter } from "./components/Presenter.tsx";
+import { CommentsLayer, CommentsPanel, pinAt, useComments } from "./components/Comments.tsx";
 import { Reflow } from "./components/Reflow.tsx";
 import { ICON, Ico, TOOL_ICONS, type IconType } from "./icons.tsx";
 import {
@@ -48,6 +49,7 @@ import {
   IconMinus,
   IconPlayerPlay,
   IconPresentation,
+  IconMessageDots,
   IconPlus,
   IconShare,
   IconSquare,
@@ -194,6 +196,11 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [tocOpen, setTocOpen] = useState(false);
   // presentation mode: index of the slide on screen, or null
   const [present, setPresent] = useState<number | null>(null);
+  // comments: pins and list shown, a thread card open, picking a spot for a new one
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [showResolved, setShowResolved] = useState(false);
+  const [openThread, setOpenThread] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
   const [minimapOpen, setMinimapOpen] = useState(() => window.innerWidth >= 768);
   const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
   const statsRef = useRef(stats);
@@ -293,6 +300,20 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     [board.id, board.role, user, guest, board.guestPolicy, canEdit, bench, session],
   );
 
+  // ---- comments ----
+  const comments = useComments({ boardId: board.id, online: !bench, me: user?.id ?? guest?.id ?? null, loggedIn: !!user, onEvent: session.onEvent });
+  const canComment = !!user || (isGuest && !!guest && policy.canChat);
+  const { markRead } = comments;
+  useEffect(() => {
+    if (commentsOpen) void markRead();
+  }, [commentsOpen, comments.threads, markRead]);
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setPlacing(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placing]);
+
   // ---- presentation mode ----
   const slides = useMemo(() => tocFrames(store), [store, storeVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const startPresentation = useCallback(
@@ -331,7 +352,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
 
   return (
     <BoardContext.Provider value={boardCtx}>
-    <div className={`app${present !== null ? " presenting" : ""}`}>
+    <div className={`app${present !== null ? " presenting" : ""}${commentsOpen ? " commenting" : ""}`}>
       {reflow && (
         <Reflow store={store} assetsUrl={config?.assetsUrl ?? ""} onOpenUrl={(url) => window.open(url, "_blank", "noopener,noreferrer")} />
       )}
@@ -433,6 +454,18 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             </span>
           </button>
         )}
+        {!bench && !reflow && (
+          <button
+            className={`history-btn comments-btn${commentsOpen ? " on" : ""}`}
+            onClick={() => (setCommentsOpen((o) => !o), setPlacing(false), setOpenThread(null))}
+            title="コメント"
+            aria-label={comments.unread ? `コメント (未読 ${comments.unread})` : "コメント"}
+          >
+            <Ico icon={IconMessageDots} />
+            <span className="long">コメント</span>
+            {comments.unread > 0 && <span className="unread">{comments.unread}</span>}
+          </button>
+        )}
         {slides.length > 0 && !reflow && (
           <button className="history-btn" onClick={() => startPresentation(0)} title="プレゼン (フレームを順に全画面で表示)" aria-label="プレゼン">
             <Ico icon={IconPresentation} />
@@ -516,6 +549,36 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         </div>
       )}
 
+      {commentsOpen && present === null && !reflow && (
+        <>
+          <CommentsLayer
+            store={store}
+            camera={camera}
+            threads={comments.threads}
+            showResolved={showResolved}
+            open={openThread}
+            setOpen={setOpenThread}
+            placing={placing}
+            setPlacing={setPlacing}
+            canWrite={canComment}
+            reload={comments.load}
+          />
+          <CommentsPanel
+            threads={comments.threads}
+            store={store}
+            showResolved={showResolved}
+            setShowResolved={setShowResolved}
+            canWrite={canComment}
+            onAdd={() => (setPlacing(true), setOpenThread(null))}
+            onGo={(t) => {
+              const p = pinAt(t, store);
+              if (p) camera.animateTo(camera.centeredOn(p.x, p.y, Math.max(camera.zoom, 0.8)));
+              setOpenThread(t.id);
+            }}
+            onClose={() => (setCommentsOpen(false), setPlacing(false), setOpenThread(null))}
+          />
+        </>
+      )}
       {present !== null && <Presenter slides={slides} index={present} camera={camera} onIndex={setPresent} onExit={endPresentation} />}
       {minimapOpen && <Minimap store={store} camera={camera} />}
       {tocOpen && (

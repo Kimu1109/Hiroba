@@ -339,4 +339,25 @@ export const templatesApi = {
   setShared: (boardId: string, shared: boolean, description = "") => call("PUT", `/api/boards/${encodeURIComponent(boardId)}/template`, { shared, description }),
 };
 
+export interface CommentThread {
+  id: string;
+  /** pinned to this widget (x, y are the offset from its corner), or to the point (x, y) */
+  widgetId: string | null;
+  x: number;
+  y: number;
+  resolved: boolean;
+  createdAt: string;
+  comments: { id: string; authorId: string | null; author: string; body: string; createdAt: string }[];
+}
+
+const cpath = (boardId: string, rest = "") => `/api/boards/${encodeURIComponent(boardId)}/comments${rest}`;
+export const commentsApi = {
+  list: (boardId: string) => call<{ threads: CommentThread[]; readAt: string | null }>("GET", cpath(boardId)),
+  create: (boardId: string, t: { widgetId?: string; x: number; y: number; body: string }) => call<{ id: string }>("POST", cpath(boardId), t),
+  reply: (boardId: string, threadId: string, body: string) => call("POST", cpath(boardId, `/${encodeURIComponent(threadId)}/replies`), { body }),
+  resolve: (boardId: string, threadId: string, resolved: boolean) => call("PATCH", cpath(boardId, `/${encodeURIComponent(threadId)}`), { resolved }),
+  remove: (boardId: string, threadId: string, commentId: string) => call("DELETE", cpath(boardId, `/${encodeURIComponent(threadId)}/${encodeURIComponent(commentId)}`)),
+  read: (boardId: string) => call("POST", cpath(boardId, "/read")),
+};
+
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
