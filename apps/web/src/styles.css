@@ -92,6 +92,7 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
 /* ---------- chrome ---------- */
 .topbar {
   position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 12px; pointer-events: none;
+  z-index: 4; /* above the article (reflow) view */
 }
 .topbar > * { pointer-events: auto; }
 .topbar button, .topbar .button, .status { white-space: nowrap; }
@@ -322,3 +323,20 @@ button.ghost { border-color: transparent; background: transparent; font-size: 20
   .minimap { bottom: calc(128px + env(safe-area-inset-bottom)); }
   .toc { left: 8px; right: 8px; width: auto; bottom: calc(128px + env(safe-area-inset-bottom)); }
 }
+
+/* ---------- public page ---------- */
+.slug-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.slug-row input { flex: 1; min-width: 8em; }
+.reflow {
+  position: absolute; inset: 0; padding: 64px 12px 32px; overflow-y: auto; background: var(--bg); z-index: 3;
+  -webkit-overflow-scrolling: touch;
+}
+.reflow-toc { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.reflow-toc a { background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 13px; text-decoration: none; box-shadow: var(--shadow); }
+.reflow-section { margin: 0 0 28px; scroll-margin-top: 64px; }
+.reflow-section h2 { font-size: 18px; margin: 0 0 8px; }
+.reflow-frame { position: relative; overflow: hidden; background: #fff; border-radius: 12px; box-shadow: var(--shadow); }
+.reflow-column { display: flex; flex-direction: column; gap: 12px; }
+.reflow-item { position: relative; overflow: hidden; }
+.reflow .w-button { cursor: pointer; }
+.topbar button.on { background: var(--ink); color: #fff; }

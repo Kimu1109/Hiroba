@@ -55,6 +55,6 @@ export function BoardPage({ id }: { id: string }) {
 /** /bench?n=5000 — a generated local board for performance checks (no server). */
 export function BenchPage() {
   const n = Number(new URLSearchParams(location.search).get("n") ?? 5000);
-  const board: Board = { id: "bench", title: `bench ${n}`, visibility: "private", ownerId: "bench", role: "owner", createdAt: "", updatedAt: "" };
+  const board: Board = { id: "bench", title: `bench ${n}`, visibility: "private", slug: null, ownerId: "bench", role: "owner", createdAt: "", updatedAt: "" };
   return <BoardView board={board} user={null} bench={n} onBoardChange={() => {}} onAccessLost={() => {}} />;
 }

@@ -24,6 +24,7 @@ import { assetRoutes } from "./routes/assets.ts";
 import { historyRoutes } from "./routes/history.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { calendarRoutes } from "./routes/calendar.ts";
+import { publicRoutes } from "./routes/public.ts";
 
 export interface HirobaServer {
   app: FastifyInstance;
@@ -108,7 +109,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     };
   });
 
-  authRoutes(app, auth, config, db);
+  const pages = publicRoutes(app, db, sync, config);
+  authRoutes(app, auth, config, db, async () => (await pages.topBoard())?.slug ?? null);
   boardRoutes(app, db, sync, config);
   assetRoutes(app, db, config);
   historyRoutes(app, db, sync);
@@ -121,12 +123,20 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     // wildcard: look files up per request, so a rebuild while running is served correctly
     await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: true, index: false });
     // "/" is a directory to the static plugin (it would answer 403); it is the app's entry page
-    app.route({ method: ["GET", "HEAD"], url: "/", handler: (_req, reply) => reply.header("Cache-Control", "no-cache").sendFile("index.html") });
+    app.route({
+      method: ["GET", "HEAD"],
+      url: "/",
+      handler: async (_req, reply) => {
+        if (await pages.sendTop(reply)) return reply; // the admin's top board (D13)
+        return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+      },
+    });
   }
   app.setNotFoundHandler((req, reply) => {
     // client-side routes get index.html; a missing script or API path is a real 404
     const isApp = (req.method === "GET" || req.method === "HEAD") && !/^\/(api|assets|static|sync|healthz)(\/|$)/.test(req.url);
-    if (dist && isApp) return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+    // app screens (boards, invites, login) are not for search engines; public pages (/s/...) are served above
+    if (dist && isApp) return reply.header("Cache-Control", "no-cache").header("X-Robots-Tag", "noindex").sendFile("index.html");
     return reply.code(404).send({ error: "not_found" });
   });
 

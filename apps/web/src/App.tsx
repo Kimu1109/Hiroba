@@ -5,6 +5,7 @@ import { LoginPage } from "./pages/Login.tsx";
 import { BoardsPage } from "./pages/Boards.tsx";
 import { InvitePage } from "./pages/Invite.tsx";
 import { BenchPage, BoardPage } from "./pages/Board.tsx";
+import { PublicPage } from "./pages/Public.tsx";
 
 export function App() {
   return (
@@ -19,16 +20,18 @@ function Routes() {
   const { user, loading, config } = useAuth();
   let m: Record<string, string> | null;
 
+  // "/" is the admin's public top board when one is set (D13); otherwise it leads into the app
+  const top = config?.topBoardSlug ?? null;
   // pages that need a login send you there and back
-  const needsLogin = path === "/" || path === "/boards";
+  const needsLogin = (path === "/" && !top) || path === "/boards";
   useEffect(() => {
     if (loading) return;
     // a fresh install sends the entry pages to "create the admin account" (not /bench, /b/..., /invite/...)
     if (config?.needsSetup && (needsLogin || path === "/login")) navigate("/signup", { replace: true });
     else if (needsLogin && !user) navigate(`/login${path === "/" ? "" : `?next=${encodeURIComponent(path)}`}`, { replace: true });
-    else if (path === "/" && user) navigate("/boards", { replace: true });
+    else if (path === "/" && user && !top) navigate("/boards", { replace: true });
     else if ((path === "/login" || path === "/signup") && user) navigate("/boards", { replace: true });
-  }, [loading, user, path, needsLogin, config?.needsSetup]);
+  }, [loading, user, path, needsLogin, config?.needsSetup, top]);
 
   if (loading) return null;
   if (path === "/login") return <LoginPage mode="login" />;
@@ -37,7 +40,8 @@ function Routes() {
   if (path === "/boards") return user ? <BoardsPage /> : null;
   if ((m = match("/b/:id", path))) return <BoardPage id={m.id!} />;
   if ((m = match("/invite/:token", path))) return <InvitePage token={m.token!} />;
-  if (path === "/") return null;
+  if ((m = match("/s/:slug", path))) return <PublicPage slug={m.slug!} />;
+  if (path === "/") return top ? <PublicPage slug={top} /> : null;
   return (
     <main className="auth-page">
       <div className="card auth-card">

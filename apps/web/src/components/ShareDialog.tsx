@@ -14,6 +14,12 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
   const [copied, setCopied] = useState("");
   const [error, setError] = useState("");
   const boardUrl = `${location.origin}/b/${board.id}`;
+  const [wantPublic, setWantPublic] = useState(false);
+  const [slug, setSlug] = useState(board.slug ?? suggestSlug(board.title, board.id));
+  const [isTop, setIsTop] = useState(false);
+  useEffect(() => {
+    if (user?.isAdmin) api.adminSettings().then((r) => setIsTop(r.topBoardId === board.id), () => {});
+  }, [user?.isAdmin, board.id]);
 
   const load = useCallback(async () => {
     try {
@@ -57,10 +63,15 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
           <h3>このボードを見られる人</h3>
           {isOwner ? (
             <select
-              value={board.visibility}
+              value={wantPublic ? "public-view" : board.visibility}
               onChange={async (e) => {
+                const v = e.target.value as Board["visibility"];
+                setError("");
+                // a public page needs a URL first: ask for it below
+                if (v === "public-view" && !board.slug) return setWantPublic(true);
+                setWantPublic(false);
                 try {
-                  onBoardChange((await api.updateBoard(board.id, { visibility: e.target.value as Board["visibility"] })).board);
+                  onBoardChange((await api.updateBoard(board.id, { visibility: v })).board);
                 } catch (err) {
                   setError(errorMessage(err));
                 }
@@ -68,9 +79,53 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
             >
               <option value="private">メンバーのみ (非公開)</option>
               <option value="link">リンクを知っている全員が閲覧できる</option>
+              <option value="public-view">公開ページ (誰でも閲覧でき、検索エンジンにも載る)</option>
             </select>
           ) : (
-            <p>{board.visibility === "link" ? "リンクを知っている全員が閲覧できます" : "メンバーのみ"}</p>
+            <p>{{ private: "メンバーのみ", link: "リンクを知っている全員が閲覧できます", "public-view": "公開ページです" }[board.visibility]}</p>
+          )}
+          {isOwner && (wantPublic || board.visibility === "public-view") && (
+            <form
+              className="slug-row"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setError("");
+                try {
+                  onBoardChange((await api.updateBoard(board.id, { visibility: "public-view", slug })).board);
+                  setWantPublic(false);
+                } catch (err) {
+                  setError(errorMessage(err));
+                }
+              }}
+            >
+              <span className="muted small">{location.origin}/s/</span>
+              <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="my-page" required maxLength={64} aria-label="公開 URL" />
+              <button className="primary" disabled={!slug || (slug === board.slug && board.visibility === "public-view")}>
+                {board.visibility === "public-view" ? "URL を変更" : "公開する"}
+              </button>
+            </form>
+          )}
+          {board.visibility === "public-view" && board.slug && (
+            <div className="copy-row">
+              <input readOnly value={`${location.origin}/s/${board.slug}`} onFocus={(e) => e.target.select()} aria-label="公開ページの URL" />
+              <button onClick={() => copy(`${location.origin}/s/${board.slug}`, "public")}>{copied === "public" ? "コピーしました" : "公開 URL をコピー"}</button>
+            </div>
+          )}
+          {user?.isAdmin && board.visibility === "public-view" && (
+            <label className="row small">
+              <input
+                type="checkbox"
+                checked={isTop}
+                onChange={async (e) => {
+                  try {
+                    setIsTop((await api.setTopBoard(e.target.checked ? board.id : null)).topBoardId === board.id);
+                  } catch (err) {
+                    setError(errorMessage(err));
+                  }
+                }}
+              />
+              このボードをサイトのトップページ ({location.origin}/) にする
+            </label>
           )}
           <div className="copy-row">
             <input readOnly value={boardUrl} onFocus={(e) => e.target.select()} />
@@ -173,4 +228,10 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
       </div>
     </div>
   );
+}
+
+/** A URL slug from the title when it is ASCII, else from the board id. */
+function suggestSlug(title: string, id: string) {
+  const ascii = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return ascii.length >= 3 ? ascii : id.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12);
 }

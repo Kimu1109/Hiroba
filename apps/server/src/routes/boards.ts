@@ -8,15 +8,18 @@ import { fail, parse, requireUser } from "../http.ts";
 import { newId, newToken, sha256 } from "../ids.ts";
 
 const title = z.string().trim().min(1).max(120);
-// M1 offers private / link; the others arrive with their milestones (team: M3, public-*: M2/M3)
-const visibility = z.enum(["private", "link"]);
+// private / link (M1), public-view (M2: a public page at /s/<slug>); team and public-edit arrive in M3
+const visibility = z.enum(["private", "link", "public-view"]);
+export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+const slug = z.string().trim().toLowerCase().regex(SLUG_RE, "英小文字・数字・ハイフン (先頭と末尾は英数字) で 64 文字まで");
 const memberRole = z.enum(["editor", "viewer"]);
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
-const boardJson = (b: BoardRow, role: BoardRole) => ({
+export const boardJson = (b: BoardRow, role: BoardRole) => ({
   id: b.id,
   title: b.title,
   visibility: b.visibility,
+  slug: b.slug,
   ownerId: b.owner_id,
   role,
   createdAt: b.created_at,
@@ -59,12 +62,21 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
   app.patch("/api/boards/:id", async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
-    const body = parse(z.object({ title: title.optional(), visibility: visibility.optional() }), req.body);
-    const a = await access(id, user.id, body.visibility ? "owner" : "editor");
-    const [b] = await db.query<BoardRow>(
-      `UPDATE boards SET title = COALESCE($2, title), visibility = COALESCE($3, visibility), updated_at = now() WHERE id = $1 RETURNING *`,
-      [id, body.title ?? null, body.visibility ?? null],
-    );
+    const body = parse(z.object({ title: title.optional(), visibility: visibility.optional(), slug: slug.nullable().optional() }), req.body);
+    const a = await access(id, user.id, body.visibility || body.slug !== undefined ? "owner" : "editor");
+    const nextVisibility = body.visibility ?? a.board.visibility;
+    const nextSlug = body.slug !== undefined ? body.slug : a.board.slug;
+    if (nextVisibility === "public-view" && !nextSlug) fail(400, "slug_required", "公開ページにするには URL (スラッグ) を決めてください");
+    let b: BoardRow | undefined;
+    try {
+      [b] = await db.query<BoardRow>(
+        `UPDATE boards SET title = COALESCE($2, title), visibility = $3, slug = $4, updated_at = now() WHERE id = $1 RETURNING *`,
+        [id, body.title ?? null, nextVisibility, nextSlug],
+      );
+    } catch (e) {
+      if ((e as { code?: string }).code === "23505") fail(409, "slug_taken", "この URL はほかのボードで使われています");
+      throw e;
+    }
     if (body.visibility && body.visibility !== a.board.visibility) {
       sync.setPolicy(id, policyOf(b!));
       // re-authorise everyone who only had access through the old visibility

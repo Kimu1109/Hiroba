@@ -13,12 +13,15 @@ export interface ServerConfig {
   needsSetup: boolean;
   assetsUrl: string;
   maxUploadMb: number;
+  /** public board shown at "/" (D13) */
+  topBoardSlug: string | null;
 }
 
 export interface Board {
   id: string;
   title: string;
-  visibility: "private" | "link";
+  visibility: "private" | "link" | "public-view";
+  slug: string | null;
   ownerId: string;
   role: BoardRole;
   createdAt: string;
@@ -74,9 +77,12 @@ export const api = {
   boards: () => call<{ boards: Board[] }>("GET", "/api/boards"),
   createBoard: (title: string) => call<{ board: Board }>("POST", "/api/boards", { title }),
   board: (id: string) => call<{ board: Board }>("GET", `/api/boards/${id}`),
-  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"] }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
+  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"]; slug?: string | null }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
   deleteBoard: (id: string) => call("DELETE", `/api/boards/${id}`),
 
+  publicBoard: (slug: string) => call<{ board: Board }>("GET", `/api/public/${encodeURIComponent(slug)}`),
+  adminSettings: () => call<{ topBoardId: string | null }>("GET", "/api/admin/settings"),
+  setTopBoard: (topBoardId: string | null) => call<{ topBoardId: string | null }>("PUT", "/api/admin/settings", { topBoardId }),
   members: (id: string) => call<{ members: Member[] }>("GET", `/api/boards/${id}/members`),
   setMemberRole: (id: string, userId: string, role: "editor" | "viewer") => call("PATCH", `/api/boards/${id}/members/${userId}`, { role }),
   removeMember: (id: string, userId: string) => call("DELETE", `/api/boards/${id}/members/${userId}`),

@@ -9,6 +9,7 @@ export interface BoardRow {
   owner_id: string;
   title: string;
   visibility: Visibility;
+  slug: string | null;
   guest_policy: Partial<GuestPolicy> | null;
   created_at: Date;
   updated_at: Date;

@@ -226,7 +226,7 @@ export function createSync(db: Db, auth: Auth, log: (msg: string, extra?: object
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast };
+  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState };
 }
 
 export type Sync = ReturnType<typeof createSync>;

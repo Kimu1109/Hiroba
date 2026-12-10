@@ -9,7 +9,7 @@ import { sha256 } from "../ids.ts";
 const email = z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+$/, "invalid email");
 const password = z.string().min(8, "8文字以上").max(200);
 
-export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db: Db) {
+export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db: Db, topBoardSlug: () => Promise<string | null>) {
   /** A valid invite link lets its holder create an account even when signup is closed. */
   const inviteIsValid = async (token: string | undefined) =>
     !!token &&
@@ -41,6 +41,8 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
         needsSetup: users === 0,
         assetsUrl: config.assetsUrl,
         maxUploadMb: config.maxUploadMb,
+        // the public board shown at "/" (D13), if the admin set one
+        topBoardSlug: await topBoardSlug(),
       },
     };
   });

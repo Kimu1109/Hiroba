@@ -20,6 +20,7 @@ import { preloadRichEditor, useActiveEditor } from "./richtext.tsx";
 import { HistoryDialog } from "./components/HistoryDialog.tsx";
 import { Minimap } from "./components/Minimap.tsx";
 import { Toc } from "./components/Toc.tsx";
+import { Reflow } from "./components/Reflow.tsx";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
 
 const q = new URLSearchParams(location.search);
@@ -61,9 +62,11 @@ export interface BoardViewProps {
   onBoardChange(b: Board): void;
   /** The server closed or refused the board; the page re-checks access. */
   onAccessLost(reason: string): void;
+  /** Visitor view of a public page (/s/<slug> or the top page): read-only, no editing chrome. */
+  publicMode?: boolean;
 }
 
-export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: BoardViewProps) {
+export function BoardView({ board, user, bench, onBoardChange, onAccessLost, publicMode }: BoardViewProps) {
   const { config } = useAuth();
   const userId = user?.id ?? "anonymous";
   const [sessionKey, setSessionKey] = useState(0);
@@ -113,7 +116,10 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
   const apiRef = useRef<CanvasApi | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [selection, setSelection] = useState<Set<string>>(new Set());
-  const canEdit = board.role === "owner" || board.role === "editor";
+  const isMemberEditor = board.role === "owner" || board.role === "editor";
+  const canEdit = isMemberEditor && !publicMode;
+  // public pages on phones open as a vertical article of frames (D17)
+  const [reflow, setReflow] = useState(() => !!publicMode && window.innerWidth < 768);
   const [viewMode, setViewMode] = useState(!canEdit);
   const [pickTarget, setPickTarget] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -227,6 +233,9 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
   return (
     <BoardContext.Provider value={boardCtx}>
     <div className="app">
+      {reflow && (
+        <Reflow store={store} assetsUrl={config?.assetsUrl ?? ""} onOpenUrl={(url) => window.open(url, "_blank", "noopener,noreferrer")} />
+      )}
       <BoardCanvas
         key={sessionKey}
         store={store}
@@ -260,25 +269,40 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: B
       />
 
       <header className="topbar">
-        <a className="brand" {...linkProps(user ? "/boards" : "/")} title="ボード一覧">
+        <a className="brand" {...linkProps(publicMode ? "/" : user ? "/boards" : "/")} title={publicMode ? "トップ" : "ボード一覧"}>
           Hiroba
         </a>
         <BoardTitle board={board} editable={canEdit && !bench} onChange={onBoardChange} />
-        <span className={`status status-${status}`}>{statusLabel(status)}</span>
+        {!publicMode && <span className={`status status-${status}`}>{statusLabel(status)}</span>}
         <span className="spacer" />
+        {publicMode && (
+          <button className={reflow ? "on" : ""} onClick={() => setReflow((r) => !r)} title="フレームを縦に並べて読む / キャンバスで見る">
+            {reflow ? "キャンバスで見る" : "記事で読む"}
+          </button>
+        )}
+        {publicMode && isMemberEditor && (
+          <a className="button" {...linkProps(`/b/${board.id}`)}>
+            編集する
+          </a>
+        )}
+        {publicMode && user && !isMemberEditor && (
+          <a className="button" {...linkProps("/boards")}>
+            ボード一覧
+          </a>
+        )}
         {canEdit && (
           <button className={`mode ${viewMode ? "on" : ""}`} onClick={() => setViewMode((v) => !v)} title="閲覧モードではボタンをクリックで実行できます">
             {viewMode ? "閲覧" : "編集"}
             <span className="long">モード</span>
           </button>
         )}
-        {!bench && user && canEdit && (
+        {!bench && !publicMode && user && canEdit && (
           <button className="history-btn" onClick={() => setHistoryOpen(true)} title="履歴">
             <span aria-hidden>🕘</span>
             <span className="long">履歴</span>
           </button>
         )}
-        {!bench && user && (
+        {!bench && !publicMode && user && (
           <button className="share" onClick={() => setShareOpen(true)}>
             共有
           </button>

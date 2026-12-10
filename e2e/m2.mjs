@@ -184,6 +184,48 @@ await A.waitForFunction((h) => location.hash !== h, before, { timeout: 3000 });
 ok("the minimap moves the view");
 await shot(A, "m2-4-navigation");
 
+// ---- public page ----
+const { devices } = require("playwright");
+await A.getByRole("button", { name: "共有" }).click();
+await A.locator(".dialog select").first().selectOption("public-view");
+await A.getByLabel("公開 URL").fill(`m2-${run}`);
+await A.getByRole("button", { name: "公開する" }).click();
+await A.getByLabel("公開ページの URL").waitFor();
+const isAdmin = (await alice.api("GET", "/api/me")).user.isAdmin;
+if (isAdmin) await A.getByText("トップページ").click();
+await A.getByRole("dialog", { name: "共有" }).getByRole("button", { name: "閉じる" }).click();
+ok(`published at /s/m2-${run}${isAdmin ? " and set as the top page" : ""}`);
+
+const raw = await (await fetch(`${URL}/s/m2-${run}`).catch(() => null))?.text?.();
+if (raw !== undefined && !insecure.ignoreHTTPSErrors) {
+  if (!raw.includes("<title>M2 機能テスト</title>") || !raw.includes('property="og:title"') || !raw.includes("<h2>第1章</h2>")) throw new Error("server-rendered HTML is missing title / og / text");
+  ok("the public page's HTML carries the title, link-preview tags and text");
+}
+
+const visitorCtx = await browser.newContext({ ...insecure, viewport: { width: 1280, height: 800 } });
+const V = await visitorCtx.newPage();
+V.on("pageerror", (e) => errors.push(`visitor: ${e.message}`));
+await V.goto(`${URL}/s/m2-${run}`);
+await V.locator(".w-sticky", { hasText: "S1" }).waitFor();
+if (await V.locator(".toolbar").count()) throw new Error("visitor got a toolbar");
+if (await V.getByRole("button", { name: "共有" }).count()) throw new Error("visitor got the share button");
+await V.locator(".w-chat .chat-body", { hasText: "こんにちは、Bob" }).waitFor();
+await V.getByText("ログインすると書き込めます").waitFor();
+ok("an anonymous visitor sees the public page read-only (chat visible, not writable)");
+await shot(V, "m2-5-public-desktop");
+
+const phoneCtx = await browser.newContext({ ...insecure, ...devices["Pixel 7"] });
+const P = await phoneCtx.newPage();
+P.on("pageerror", (e) => errors.push(`phone: ${e.message}`));
+await P.goto(isAdmin ? URL : `${URL}/s/m2-${run}`);
+await P.locator(".reflow-section h2", { hasText: "第1章" }).waitFor();
+await P.locator(".reflow .w-sticky", { hasText: "S1" }).waitFor();
+ok(`on a phone the ${isAdmin ? "top page" : "public page"} opens as an article of frames`);
+await shot(P, "m2-6-public-phone");
+await P.getByRole("button", { name: "キャンバスで見る" }).click();
+await P.locator(".viewport .w-sticky").first().waitFor();
+ok("…and can switch to the canvas");
+
 if (errors.length) {
   console.error("browser errors:\n" + errors.join("\n"));
   process.exit(1);
