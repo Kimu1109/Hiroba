@@ -129,6 +129,26 @@ describe("boards, members and invites", () => {
     expect((await bob.req("GET", "/api/boards")).json.boards).toHaveLength(0);
   });
 
+  it("lets invite holders sign up even when signup is closed", async () => {
+    t.config.allowSignup = false;
+    try {
+      const inv = await owner.req("POST", `/api/boards/${boardId}/invites`, { role: "viewer" });
+      const token = inv.json.invite.url.split("/invite/")[1];
+      const body = { email: "invited@example.com", password: "correct horse battery", displayName: "invited" };
+      const c = new Client(t);
+      expect((await c.req("POST", "/api/auth/signup", body)).status).toBe(403);
+      expect((await c.req("POST", "/api/auth/signup", { ...body, invite: "x".repeat(43) })).status).toBe(403);
+      expect((await c.req("POST", "/api/auth/signup", { ...body, invite: token })).status).toBe(200);
+      expect((await c.req("POST", `/api/invites/${token}/accept`)).json.boardId).toBe(boardId);
+      // a revoked invite no longer opens signup
+      await owner.req("DELETE", `/api/boards/${boardId}/invites/${inv.json.invite.id}`);
+      const d = await new Client(t).req("POST", "/api/auth/signup", { ...body, email: "late@example.com", invite: token });
+      expect(d.status).toBe(403);
+    } finally {
+      t.config.allowSignup = true;
+    }
+  });
+
   it("deletes a board (owner only)", async () => {
     expect((await bob.req("DELETE", `/api/boards/${boardId}`)).status).toBe(403); // link board: bob can view, not delete
     expect((await owner.req("DELETE", `/api/boards/${boardId}`)).status).toBe(200);

@@ -1,0 +1,18 @@
+# Caddy obtains and renews the HTTPS certificate for HIROBA_DOMAIN automatically.
+# (With HIROBA_DOMAIN=localhost it uses a locally trusted certificate instead.)
+{$HIROBA_DOMAIN} {
+	encode zstd gzip
+
+	request_body {
+		# image uploads: MAX_UPLOAD_MB plus room for the form encoding
+		max_size {$MAX_UPLOAD_MB}MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# WebSocket upgrades (/sync) are proxied transparently
+	reverse_proxy app:3000
+}

@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+data
+backups
+.git
+.github
+.env
+bench/results
+docs
+*.log

@@ -33,7 +33,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicUrl,
     databaseUrl,
     dataDir: resolve(env.DATA_DIR ?? "./data"),
-    webDist: env.WEB_DIST ?? "",
+    webDist: env.WEB_DIST ? resolve(env.WEB_DIST) : "",
     allowSignup: bool(env.ALLOW_SIGNUP, false),
     maxUploadMb: Number(env.MAX_UPLOAD_MB ?? 20),
     assetsUrl: (env.ASSETS_URL ?? "").replace(/\/$/, ""),

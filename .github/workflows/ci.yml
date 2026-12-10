@@ -39,3 +39,25 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build -w @hiroba/web
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t hiroba:ci .
+      - name: Start the stack and check health
+        run: |
+          printf 'HIROBA_DOMAIN=localhost\nPOSTGRES_PASSWORD=ci-password-1234\n' > .env
+          docker tag hiroba:ci hiroba:latest
+          docker compose up -d --no-build
+          for i in $(seq 1 60); do
+            if curl -skf https://localhost/healthz; then echo; break; fi
+            sleep 2
+          done
+          curl -skf https://localhost/healthz
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/boards)" = 200
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100

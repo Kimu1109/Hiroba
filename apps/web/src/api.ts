@@ -67,7 +67,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   me: () => call<{ user: User | null; config: ServerConfig }>("GET", "/api/me"),
-  signup: (b: { email: string; password: string; displayName: string }) => call<{ user: User }>("POST", "/api/auth/signup", b),
+  signup: (b: { email: string; password: string; displayName: string; invite?: string }) => call<{ user: User }>("POST", "/api/auth/signup", b),
   login: (b: { email: string; password: string }) => call<{ user: User }>("POST", "/api/auth/login", b),
   logout: () => call("POST", "/api/auth/logout"),
 

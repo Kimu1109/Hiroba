@@ -1,0 +1,62 @@
+# Hiroba self-hosting stack: app + PostgreSQL + Caddy (automatic HTTPS).
+#   cp .env.example .env   # set HIROBA_DOMAIN and POSTGRES_PASSWORD
+#   docker compose up -d
+# Then open https://<HIROBA_DOMAIN>/ and create the first (admin) account.
+
+services:
+  app:
+    build: .
+    image: ${HIROBA_IMAGE:-hiroba:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://hiroba:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/hiroba
+      PUBLIC_URL: https://${HIROBA_DOMAIN:?set HIROBA_DOMAIN in .env}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      ASSETS_URL: ${ASSETS_URL:-}
+      NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768}
+    volumes:
+      - app-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: ${APP_MEM_LIMIT:-1g}
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hiroba
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: hiroba
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hiroba -d hiroba"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      HIROBA_DOMAIN: ${HIROBA_DOMAIN}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  app-data:
+  db-data:
+  caddy-data:
+  caddy-config:

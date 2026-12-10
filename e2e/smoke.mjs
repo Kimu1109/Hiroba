@@ -1,11 +1,12 @@
 /**
  * End-to-end smoke test of the M1 flow in real browsers.
  *
- *   Start a server with an empty database and ALLOW_SIGNUP=true, then:
+ *   Start a server with an empty database (ALLOW_SIGNUP left off), then:
  *   node e2e/smoke.mjs [--url http://localhost:3000] [--shots dir]
  *
  * 1. the first visitor creates the admin account, a board, a sticky and an image
- * 2. they invite a second user, who joins from a phone (Pixel 7 emulation)
+ * 2. they invite a second user, who signs up through the invite (signup is
+ *    otherwise closed) and joins from a phone (Pixel 7 emulation)
  * 3. both edit and see each other's changes
  * 4. link sharing lets an anonymous visitor view, read-only
  * 5. removing the member takes their access away immediately
@@ -19,6 +20,8 @@ const sharp = require("sharp");
 const arg = (k, d) => (process.argv.includes(`--${k}`) ? process.argv[process.argv.indexOf(`--${k}`) + 1] : d);
 const URL = arg("url", "http://localhost:3000");
 const SHOTS = arg("shots", "");
+// https://localhost from `docker compose` uses Caddy's local CA
+const insecure = /^https:\/\/localhost(:|\/|$)/.test(URL) ? { ignoreHTTPSErrors: true } : {};
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 let step = 0;
@@ -37,7 +40,7 @@ const watch = (page, who) => {
 };
 
 // ---- 1. owner on a desktop ----
-const ownerCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const ownerCtx = await browser.newContext({ ...insecure, viewport: { width: 1280, height: 800 } });
 const owner = await ownerCtx.newPage();
 watch(owner, "owner");
 await owner.goto(URL);
@@ -96,7 +99,7 @@ await owner.getByRole("button", { name: "閉じる" }).click();
 ok("created an editor invite link");
 
 // ---- 2. bob on a phone ----
-const bobCtx = await browser.newContext({ ...devices["Pixel 7"] });
+const bobCtx = await browser.newContext({ ...insecure, ...devices["Pixel 7"] });
 const bob = await bobCtx.newPage();
 watch(bob, "bob");
 await bob.goto(inviteUrl);
@@ -143,7 +146,7 @@ await bob.locator(".toolbar button", { hasText: "その他" }).tap();
 await shot(bob, "4-phone");
 
 // ---- 3. anonymous visitor ----
-const anonCtx = await browser.newContext({ viewport: { width: 1024, height: 700 } });
+const anonCtx = await browser.newContext({ ...insecure, viewport: { width: 1024, height: 700 } });
 const anon = await anonCtx.newPage();
 watch(anon, "anon");
 await anon.goto(boardUrl);

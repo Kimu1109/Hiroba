@@ -8,6 +8,9 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
   const { config, setUser, refresh } = useAuth();
   const next = new URLSearchParams(location.search).get("next");
   const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/boards";
+  // coming from an invite link: the invite also allows signing up when signup is closed
+  const invite = next?.match(/^\/invite\/([^/?#]+)$/)?.[1];
+  const canSignup = !!config?.allowSignup || !!invite;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -22,7 +25,9 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
     setBusy(true);
     setError("");
     try {
-      const r = signup ? await api.signup({ email, password, displayName: name }) : await api.login({ email, password });
+      const r = signup
+        ? await api.signup({ email, password, displayName: name, ...(invite ? { invite: decodeURIComponent(invite) } : {}) })
+        : await api.login({ email, password });
       setUser(r.user);
       await refresh();
       navigate(target, { replace: true });
@@ -70,7 +75,7 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
         {!setup &&
           (signup ? (
             <a className="small" {...linkProps(`/login${q}`)}>アカウントをお持ちの方はログイン</a>
-          ) : config?.allowSignup ? (
+          ) : canSignup ? (
             <a className="small" {...linkProps(`/signup${q}`)}>アカウントを作成</a>
           ) : (
             <p className="small muted">アカウントは管理者に作成してもらってください。</p>

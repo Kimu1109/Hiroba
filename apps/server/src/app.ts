@@ -105,7 +105,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     };
   });
 
-  authRoutes(app, auth, config);
+  authRoutes(app, auth, config, db);
   boardRoutes(app, db, sync, config);
   assetRoutes(app, db, config);
 

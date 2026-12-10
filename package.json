@@ -13,7 +13,9 @@
     "test": "vitest run",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/web",
     "bench:render": "node bench/render-bench.mjs",
-    "bench:sync": "tsx bench/sync-bench.ts"
+    "bench:sync": "tsx bench/sync-bench.ts",
+    "start": "npm run build -w @hiroba/web && WEB_DIST=../web/dist npm start -w @hiroba/server",
+    "e2e": "node e2e/smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -3,3 +3,5 @@ dist/
 bench/results/*.png
 *.log
 data/
+.env
+backups/

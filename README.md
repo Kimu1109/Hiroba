@@ -1,40 +1,116 @@
 # Hiroba
 
-マウス・キーボード・タッチで部品 (テキスト、ボタン、カレンダー、チャット、画像など) を自由に置ける、
+マウス・キーボード・タッチで部品 (付箋、テキスト、画像、ボタンなど) を自由に置ける、
 セルフホスト型の共同編集キャンバス兼サイトビルダー。
 
 - 設計書: [docs/DESIGN.md](docs/DESIGN.md)
-- M0 技術検証レポート: [docs/M0-REPORT.md](docs/M0-REPORT.md)
+- 技術検証 (M0): [docs/M0-REPORT.md](docs/M0-REPORT.md) / MVP (M1) の実装メモ: [docs/M1-NOTES.md](docs/M1-NOTES.md)
 - ライセンス: [MIT](LICENSE)
 
-> 開発中。現在は M0 (技術検証) のプロトタイプです。認証は開発用の仮のもので、本番運用には使えません。
+> 現在は M1 (MVP) です。チャット・カレンダー・公開ビューなどは M2 以降で追加します。
 
-## 動かす
+## できること (M1)
 
-Node.js 22 以上。
+- 無限キャンバスに付箋・テキスト (見出し・太字・リスト・リンク)・図形・手描き・画像・ジャンプボタン・フレームを配置
+- PC (マウス・キーボード) とスマホ・タブレット (タッチ) の両方で編集
+- リアルタイム共同編集と、他の人のカーソル表示
+- アカウント、ボードの作成と共有 (非公開 / リンクを知っている人が閲覧)、招待リンク、メンバーと権限
+- 画像のアップロード (選択・ドラッグ&ドロップ・貼り付け)。位置情報などのメタデータは自動で削除
+- ジャンプボタンと URL (`#x=..&y=..&z=..` / `#w=<id>`) で、キャンバス内の特定の場所へ移動
+
+## 自分のサーバーで動かす (Docker Compose)
+
+必要なもの: Docker (Compose 付き) が動く Linux サーバー (2 vCPU / 2GB RAM 程度から)、そのサーバーを指すドメイン名。
+
+```bash
+git clone https://github.com/Kimu1109/Hiroba.git hiroba
+```
+
+```bash
+cd hiroba && cp .env.example .env
+```
+
+`.env` の `HIROBA_DOMAIN` (例: `hiroba.example.com`) と `POSTGRES_PASSWORD` (長いランダムな文字列) を設定してから起動します。
+
+```bash
+docker compose up -d
+```
+
+`https://<HIROBA_DOMAIN>/` を開き、最初のアカウントを作成します (このアカウントが管理者になります)。
+HTTPS の証明書は Caddy が自動で取得・更新します (サーバーのポート 80 と 443 を開けておいてください)。
+
+- 新規登録は既定で閉じています。招待リンクを受け取った人は、そのリンクから登録できます。誰でも登録できるようにするには `.env` で `ALLOW_SIGNUP=true` にします。
+- 手元で試すだけなら `HIROBA_DOMAIN=localhost` で動きます (ブラウザに証明書の警告が出ます)。
+
+### バックアップと復元
+
+```bash
+./scripts/backup.sh
+```
+
+`./backups/hiroba-<日時>.tar` にデータベースと画像を保存し、直近 14 個を残します。毎日自動で取るには cron に登録します (例は `scripts/backup.sh` の先頭にあります)。
+
+```bash
+./scripts/restore.sh backups/hiroba-20261210-031700.tar
+```
+
+### 更新
+
+```bash
+git pull && docker compose up -d --build
+```
+
+データベースの変更 (マイグレーション) は起動時に自動で適用されます。
+
+## 開発
+
+Node.js 22 以上と PostgreSQL が必要です。
 
 ```bash
 npm install
-npm run dev:server   # 同期サーバー ws://localhost:1234
-npm run dev:web      # ブラウザで http://localhost:5173
 ```
 
-2 つのブラウザタブで `http://localhost:5173/?board=demo&role=owner&user=alice` と
-`http://localhost:5173/?board=demo&role=editor&user=bob` を開くと、同時編集を試せます。
+```bash
+cp .env.example .env
+```
+
+`.env` の下のほう (local development only) を手元の PostgreSQL に合わせてから、2 つのターミナルで起動します。
+
+```bash
+npm run dev:server
+```
+
+```bash
+npm run dev:web
+```
+
+http://localhost:5173 を開きます (API と同期は http://localhost:3000 のサーバーへ自動で中継されます)。
+
+| コマンド | 内容 |
+|---|---|
+| `npm test` | 単体・結合テスト。PostgreSQL を使い、テストごとに一時データベースを作って消します (接続先は `TEST_DATABASE_URL`、既定は `postgres://hiroba:hiroba@127.0.0.1:5432/hiroba`。データベース作成権限が必要) |
+| `npm run typecheck` | 型チェック |
+| `npm start` | ビルドしてから、本番と同じ 1 プロセス構成で起動 |
+| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright) |
+| `node bench/render-bench.mjs` / `npx tsx bench/sync-bench.ts` | 描画・同期のベンチマーク |
+
+構成:
+
+```
+packages/shared   ボードのデータモデル、スキーマ、書き込みルール、BoardGuard (サーバー側検証)
+apps/server       Fastify (REST API) + Hocuspocus (/sync の WebSocket) + Web アプリの配信、PostgreSQL
+apps/web          React クライアント (キャンバス、ログイン、ボード一覧、共有)
+e2e/  bench/      通し確認とベンチマーク
+```
+
+## 操作
 
 | 操作 | マウス / キーボード | タッチ |
 |---|---|---|
 | パン | 空白で Space+ドラッグ / ホイール / 手のひらツール (H) | 1 本指ドラッグ |
 | ズーム | Ctrl+ホイール / `+` `-` / `0`=100% / `1`=全体 / `2`=選択範囲 | ピンチ |
-| 付箋・テキスト・図形・ボタン・フレーム・ペン | `N` `T` `R` `B` `F` `P` を押してクリック | ツールバー |
-| テキスト編集 | ダブルクリック / Enter | ダブルタップ |
+| 付箋・テキスト・図形・ボタン・フレーム・ペン・画像 | `N` `T` `R` `B` `F` `P` `I` | ツールバー (図形などは「その他」) |
+| テキスト編集 | ダブルクリック / Enter。`# ` で見出し、`- ` で箇条書き、Ctrl+B で太字 | ダブルタップ |
 | ボタンのジャンプ | 閲覧モードでクリック / 編集中は Ctrl+クリック | 閲覧モードでタップ |
-| その他 | Delete, 矢印, Ctrl+Z/Shift+Z/D/A, Ctrl+] / [, Ctrl+Shift+L (ロック) | 選択時のパネル |
-
-## テストとベンチマーク
-
-```bash
-npm test                                            # 単体・結合テスト
-npx tsx --expose-gc bench/sync-bench.ts --n 5000    # 同期・サーバー検証のコスト
-node bench/render-bench.mjs --n 5000                # 描画 (要 Playwright、vite preview を 4173 で起動しておく)
-```
+| 画像 | ドラッグ&ドロップ / 貼り付け / `I` | ツールバーの「画像」 |
+| その他 | Delete, 矢印, Ctrl+Z / Shift+Z / D / A, Ctrl+] / [, Ctrl+Shift+L (ロック) | 選択時のパネル |
