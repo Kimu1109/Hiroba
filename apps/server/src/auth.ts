@@ -63,7 +63,16 @@ export class Auth {
       await verify(await dummyHash, password).catch(() => false);
       return null;
     }
-    return (await verify(row.password_hash, password)) ? toUser(row) : null;
+    // accounts created by an admin have no password until the reset link is used ("!")
+    const hasPassword = row.password_hash.startsWith("$argon2");
+    if (!hasPassword) {
+      dummyHash ??= hash("not-a-real-password", ARGON);
+      await verify(await dummyHash, password).catch(() => false);
+      return null;
+    }
+    if (!(await verify(row.password_hash, password))) return null;
+    if (row.disabled_at) throw new AuthError("disabled");
+    return toUser(row);
   }
 
   async createSession(userId: string, userAgent?: string): Promise<string> {
@@ -78,7 +87,7 @@ export class Auth {
   async userFromToken(token: string | undefined): Promise<User | null> {
     if (!token || token.length > 100) return null;
     const row = await this.db.one<UserRow>(
-      `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = $1 AND s.expires_at > now()`,
+      `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL`,
       [sha256(token)],
     );
     return row ? toUser(row) : null;
@@ -92,13 +101,49 @@ export class Auth {
     if (token) await this.db.query("DELETE FROM sessions WHERE id_hash = $1", [sha256(token)]);
   }
 
+  async setPassword(userId: string, password: string) {
+    await this.db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [userId, await hash(password, ARGON)]);
+  }
+
+  async checkPassword(userId: string, password: string): Promise<boolean> {
+    const row = await this.db.one<UserRow>("SELECT * FROM users WHERE id = $1", [userId]);
+    return !!row && row.password_hash.startsWith("$argon2") && (await verify(row.password_hash, password));
+  }
+
+  /** Log a user out everywhere (optionally keeping the current session). */
+  async endSessions(userId: string, exceptToken?: string) {
+    await this.db.query("DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2", [userId, exceptToken ? sha256(exceptToken) : ""]);
+  }
+
+  /** A one-time link to set a password (reset, or a new account made by an admin). */
+  async createResetToken(userId: string, byUserId: string | null, hours = 24): Promise<string> {
+    const token = newToken();
+    await this.db.query("INSERT INTO password_resets (token_hash, user_id, created_by, expires_at) VALUES ($1, $2, $3, now() + ($4 || ' hours')::interval)", [
+      sha256(token), userId, byUserId, String(hours),
+    ]);
+    return token;
+  }
+
+  async resetTarget(token: string): Promise<{ userId: string; email: string } | null> {
+    const r = await this.db.one<{ user_id: string; email: string }>(
+      `SELECT r.user_id, u.email FROM password_resets r JOIN users u ON u.id = r.user_id
+        WHERE r.token_hash = $1 AND r.used_at IS NULL AND r.expires_at > now() AND u.disabled_at IS NULL`,
+      [sha256(token)],
+    );
+    return r ? { userId: r.user_id, email: r.email } : null;
+  }
+
+  async useResetToken(token: string) {
+    await this.db.query("UPDATE password_resets SET used_at = now() WHERE token_hash = $1", [sha256(token)]);
+  }
+
   async purgeExpired() {
     await this.db.query("DELETE FROM sessions WHERE expires_at < now()");
   }
 }
 
 export class AuthError extends Error {
-  constructor(readonly code: "email_taken") {
+  constructor(readonly code: "email_taken" | "disabled") {
     super(code);
   }
 }

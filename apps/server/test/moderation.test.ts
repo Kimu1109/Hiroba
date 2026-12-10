@@ -89,6 +89,29 @@ describe("moderation", () => {
     expect(hist.json.snapshots.some((s: { label: string }) => s.label === "一括取り消しの前")).toBe(true);
   });
 
+  it("reverts from the writer's own baseline even when someone else wrote right after them", async () => {
+    const a = connect(owner);
+    await a.synced;
+    const v = await guest();
+    const other = await guest();
+    const vc = connect(v.c);
+    const oc = connect(other.c);
+    await Promise.all([vc.synced, oc.synced]);
+    // the vandal deletes a widget; the other guest writes immediately after,
+    // before the change log is flushed (it is written every 2 s)
+    getWidgetsMap(a.doc).set("precious", createWidgetMap(w(ownerId, { x: 500, text: "残したい" })));
+    await until(() => getWidgetsMap(vc.doc).has("precious") && getWidgetsMap(oc.doc).has("precious"));
+    getWidgetsMap(vc.doc).delete("precious");
+    getWidgetsMap(vc.doc).set("junk", createWidgetMap(w(v.id, { text: "junk" })));
+    await until(() => !getWidgetsMap(oc.doc).has("precious"));
+    getWidgetsMap(oc.doc).set("fine", createWidgetMap(w(other.id, { text: "ok" })));
+    await until(() => getWidgetsMap(a.doc).has("fine"));
+    const r = await owner.req("POST", `/api/boards/${boardId}/revert`, { actorKey: `g:${v.id}` });
+    expect(r.json.reverted).toMatchObject({ restored: 1, removed: 1 });
+    await until(() => getWidgetsMap(a.doc).has("precious") && !getWidgetsMap(a.doc).has("junk"));
+    expect(getWidgetsMap(a.doc).has("fine")).toBe(true);
+  });
+
   it("bans a guest and their address, disconnecting them, but never members on that address", async () => {
     const r = await owner.req("POST", `/api/boards/${boardId}/bans`, { actorKey: `g:${vandal.id}`, includeIp: true, reason: "荒らし" });
     expect(r.json).toMatchObject({ ok: true, ipBanned: true });

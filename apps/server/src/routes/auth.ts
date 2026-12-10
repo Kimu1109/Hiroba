@@ -9,7 +9,7 @@ import { sha256 } from "../ids.ts";
 const email = z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+$/, "invalid email");
 const password = z.string().min(8, "8文字以上").max(200);
 
-export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db: Db, topBoardSlug: () => Promise<string | null>) {
+export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db: Db, topBoardSlug: () => Promise<string | null>, allowSignup: () => Promise<boolean>, onUserLoggedOutEverywhere: (userId: string) => void) {
   /** A valid invite link lets its holder create an account even when signup is closed. */
   const inviteIsValid = async (token: string | undefined) =>
     !!token &&
@@ -37,7 +37,7 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
       user: req.user,
       config: {
         // the very first account can always be created (it becomes the admin)
-        allowSignup: config.allowSignup || users === 0,
+        allowSignup: (await allowSignup()) || users === 0,
         needsSetup: users === 0,
         assetsUrl: config.assetsUrl,
         maxUploadMb: config.maxUploadMb,
@@ -53,7 +53,7 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
       z.object({ email, password, displayName: z.string().trim().min(1).max(60), invite: z.string().max(100).optional() }),
       req.body,
     );
-    if (!config.allowSignup && (await auth.userCount()) > 0 && !(await inviteIsValid(body.invite)))
+    if (!(await allowSignup()) && (await auth.userCount()) > 0 && !(await inviteIsValid(body.invite)))
       fail(403, "signup_disabled", "新規登録は管理者により無効化されています。招待リンクから登録してください");
     try {
       const user = await auth.signup(body.email, body.password, body.displayName);
@@ -68,7 +68,13 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
   app.post("/api/auth/login", async (req, reply) => {
     const body = parse(z.object({ email, password: z.string().max(200) }), req.body);
     if (!loginByIp.take(req.ip) || !loginByAccount.take(`${req.ip}|${body.email}`)) fail(429, "too_many_attempts", "試行回数が多すぎます。しばらく待ってください");
-    const user = await auth.login(body.email, body.password);
+    let user;
+    try {
+      user = await auth.login(body.email, body.password);
+    } catch (e) {
+      if (e instanceof AuthError) fail(403, "disabled", "このアカウントは管理者により無効化されています");
+      throw e;
+    }
     if (!user) fail(401, "bad_credentials", "メールアドレスまたはパスワードが違います");
     setSession(reply, await auth.createSession(user!.id, req.headers["user-agent"]));
     return { user };
@@ -78,6 +84,44 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
     requireUser(req);
     await auth.deleteSession(req.cookies[SESSION_COOKIE]);
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    return { ok: true };
+  });
+
+  // ---- passwords ----
+
+  app.post("/api/auth/password", async (req, reply) => {
+    const user = requireUser(req);
+    const body = parse(z.object({ current: z.string().max(200), next: password }), req.body);
+    if (!loginByAccount.take(`pw|${user.id}`)) fail(429, "too_many_attempts");
+    if (!(await auth.checkPassword(user.id, body.current))) fail(400, "bad_password", "今のパスワードが違います");
+    await auth.setPassword(user.id, body.next);
+    // other devices are logged out; this one stays logged in
+    await auth.endSessions(user.id, req.cookies[SESSION_COOKIE]);
+    onUserLoggedOutEverywhere(user.id);
+    void reply;
+    return { ok: true };
+  });
+
+  const tokenParam = z.object({ token: z.string().min(20).max(100) });
+
+  app.get("/api/auth/reset/:token", async (req) => {
+    const { token } = parse(tokenParam, req.params);
+    const t = await auth.resetTarget(token);
+    if (!t) fail(404, "reset_invalid", "このリンクは無効か、期限が切れています");
+    return { email: t!.email };
+  });
+
+  app.post("/api/auth/reset/:token", async (req, reply) => {
+    const { token } = parse(tokenParam, req.params);
+    const body = parse(z.object({ password }), req.body);
+    if (!loginByIp.take(req.ip)) fail(429, "too_many_attempts");
+    const t = await auth.resetTarget(token);
+    if (!t) fail(404, "reset_invalid", "このリンクは無効か、期限が切れています");
+    await auth.setPassword(t!.userId, body.password);
+    await auth.useResetToken(token);
+    await auth.endSessions(t!.userId);
+    onUserLoggedOutEverywhere(t!.userId);
+    setSession(reply, await auth.createSession(t!.userId, req.headers["user-agent"]));
     return { ok: true };
   });
 }

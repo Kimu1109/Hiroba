@@ -99,7 +99,7 @@ export const api = {
   ensureGuest: () => call<{ guest: Guest }>("POST", "/api/guest"),
   renameGuest: (displayName: string) => call<{ guest: Guest }>("PATCH", "/api/guest", { displayName }),
   publicBoard: (slug: string) => call<{ board: Board }>("GET", `/api/public/${encodeURIComponent(slug)}`),
-  adminSettings: () => call<{ topBoardId: string | null }>("GET", "/api/admin/settings"),
+  adminSettings: () => call<{ topBoardId: string | null; allowSignup: boolean }>("GET", "/api/admin/settings"),
   setTopBoard: (topBoardId: string | null) => call<{ topBoardId: string | null }>("PUT", "/api/admin/settings", { topBoardId }),
   members: (id: string) => call<{ members: Member[] }>("GET", `/api/boards/${id}/members`),
   setMemberRole: (id: string, userId: string, role: "editor" | "viewer") => call("PATCH", `/api/boards/${id}/members/${userId}`, { role }),
@@ -211,6 +211,61 @@ export const moderationApi = {
     call("POST", `/api/boards/${enc(boardId)}/reports`, { ...target, reason }),
   reports: (boardId: string) => call<{ reports: Report[] }>("GET", `/api/boards/${enc(boardId)}/reports`),
   setReport: (id: string, status: "resolved" | "dismissed" | "open") => call("PATCH", `/api/reports/${enc(id)}`, { status }),
+};
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  isAdmin: boolean;
+  disabled: boolean;
+  createdAt: string;
+  boards: number;
+}
+
+export interface AdminBoard {
+  id: string;
+  title: string;
+  visibility: Board["visibility"];
+  slug: string | null;
+  owner: string;
+  ownerEmail: string;
+  bytes: number;
+  openReports: number;
+  updatedAt: string;
+}
+
+export interface Overview {
+  users: number;
+  disabledUsers: number;
+  boards: number;
+  publicBoards: number;
+  images: number;
+  imageBytes: number;
+  openReports: number;
+  activeGuests: number;
+  dbBytes: number;
+  openBoards: number;
+  connections: number;
+  memoryMB: number;
+}
+
+export const adminApi = {
+  overview: () => call<Overview>("GET", "/api/admin/overview"),
+  users: (q = "") => call<{ users: AdminUser[] }>("GET", `/api/admin/users?q=${enc(q)}`),
+  createUser: (email: string, displayName: string) => call<{ url: string }>("POST", "/api/admin/users", { email, displayName }),
+  updateUser: (id: string, b: { isAdmin?: boolean; disabled?: boolean }) => call("PATCH", `/api/admin/users/${enc(id)}`, b),
+  resetLink: (id: string) => call<{ url: string }>("POST", `/api/admin/users/${enc(id)}/reset`),
+  boards: (q = "") => call<{ boards: AdminBoard[] }>("GET", `/api/admin/boards?q=${enc(q)}`),
+  reports: (status = "open") => call<{ reports: Report[] }>("GET", `/api/admin/reports?status=${status}`),
+  settings: () => call<{ topBoardId: string | null; allowSignup: boolean; allowSignupFromEnv: boolean }>("GET", "/api/admin/settings"),
+  saveSettings: (b: { topBoardId?: string | null; allowSignup?: boolean }) => call<{ topBoardId: string | null; allowSignup: boolean }>("PUT", "/api/admin/settings", b),
+};
+
+export const accountApi = {
+  changePassword: (current: string, next: string) => call("POST", "/api/auth/password", { current, next }),
+  resetInfo: (token: string) => call<{ email: string }>("GET", `/api/auth/reset/${enc(token)}`),
+  reset: (token: string, password: string) => call("POST", `/api/auth/reset/${enc(token)}`, { password }),
 };
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

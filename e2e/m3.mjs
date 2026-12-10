@@ -128,6 +128,33 @@ await G.getByText("参加できません").waitFor({ timeout: 8000 });
 ok("the owner banned the guest; their page now says they cannot join");
 await shot(G, "m3-4-banned");
 
+// ---- admin screen (the owner is the first user, so an admin) ----
+await O.goto(`${URL}/admin`);
+await O.locator(".stats dt").getByText("ボード", { exact: true }).waitFor();
+await O.getByRole("tab", { name: "ユーザー" }).click();
+await O.getByLabel("新しいユーザーのメールアドレス").fill(`staff-${run}@example.com`);
+await O.getByLabel("新しいユーザーの表示名").fill("スタッフ");
+await O.getByRole("button", { name: "ユーザーを追加" }).click();
+const setupUrl = await O.locator(".fresh-invite input").inputValue();
+await shot(O, "m3-5-admin");
+ok("the admin added a user and got a set-up link");
+
+const staff = await context("staff");
+await staff.page.goto(setupUrl);
+await staff.page.getByLabel(/新しいパスワード/).fill("staff password 123");
+await staff.page.getByRole("button", { name: "設定してログイン" }).click();
+await staff.page.waitForURL("**/boards");
+ok("the new user set a password through the link and is logged in");
+
+await O.getByLabel("ユーザーを検索").fill("スタッフ");
+O.removeAllListeners("dialog");
+O.on("dialog", (d) => d.accept());
+await O.locator("li", { hasText: "スタッフ" }).getByRole("button", { name: "無効にする" }).click();
+await O.locator("li", { hasText: "スタッフ" }).getByText("無効", { exact: true }).waitFor();
+await staff.page.reload();
+await staff.page.waitForURL("**/login*");
+ok("disabling the account logged the user out");
+
 if (errors.length) {
   console.error("browser errors:\n" + errors.join("\n"));
   process.exit(1);

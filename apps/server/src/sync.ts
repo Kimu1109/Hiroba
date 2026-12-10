@@ -223,7 +223,9 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       if (r.changes.some((c) => c.kind === "widget") && Date.now() - (baselines.get(bKey) ?? 0) > AUTO_SNAPSHOT_MS) {
         baselines.set(bKey, Date.now());
         const pre = Y.encodeStateAsUpdate(document);
-        void saveSnapshot(documentName, pre, getWidgetsMap(document).size, null, null, "baseline").catch(() => {});
+        // stamped with the capture time: the insert may run later, after the change is logged
+        // labelled with whose first change it precedes: reverts use that writer's own baseline
+        void saveSnapshot(documentName, pre, getWidgetsMap(document).size, context.actorKey, null, "baseline", new Date()).catch(() => {});
       }
       for (const c of r.changes) {
         if (c.kind !== "widget") continue;
@@ -260,6 +262,11 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     return n;
   }
 
+  /** Disconnect a user from every open board (account disabled, logged out everywhere). */
+  function closeUserEverywhere(userId: string) {
+    for (const name of hocuspocus.documents.keys()) closeConnections(name, (ctx) => ctx.userId === userId);
+  }
+
   /** Call after board settings change so the guard sees the new policy. */
   function setPolicy(boardId: string, policy: BoardPolicy) {
     if (policies.has(boardId)) policies.set(boardId, policy);
@@ -285,11 +292,19 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   }
 
   type SnapshotKind = "auto" | "manual" | "baseline" | "backup";
-  async function saveSnapshot(boardId: string, state: Uint8Array, widgetCount: number, label: string | null, userId: string | null, kind: SnapshotKind) {
+  async function saveSnapshot(
+    boardId: string,
+    state: Uint8Array,
+    widgetCount: number,
+    label: string | null,
+    userId: string | null,
+    kind: SnapshotKind,
+    at: Date = new Date(),
+  ) {
     const id = newId();
     await db.query(
-      "INSERT INTO board_snapshots (id, board_id, state, widget_count, label, created_by, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-      [id, boardId, Buffer.from(state), widgetCount, label, userId, kind],
+      "INSERT INTO board_snapshots (id, board_id, state, widget_count, label, created_by, kind, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [id, boardId, Buffer.from(state), widgetCount, label, userId, kind, at],
     );
     return id;
   }
@@ -341,11 +356,22 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       [boardId, actorKey, since ?? new Date(0)],
     );
     if (!rows.length) return { restored: 0, removed: 0, backupId: null };
-    const from = since ?? new Date(Math.min(...rows.map((r) => r.first_at.getTime())));
-    const base = await db.one<{ state: Buffer }>(
-      "SELECT state FROM board_snapshots WHERE board_id = $1 AND created_at <= $2 ORDER BY created_at DESC LIMIT 1",
-      [boardId, from],
-    );
+    // The state just before this writer's first (not yet reverted) change: their own earliest
+    // baseline since their last revert. Change records are written in batches, so "the latest
+    // snapshot before first_at" could be someone else's baseline that already holds their edits.
+    let base: { state: Buffer } | undefined;
+    if (!since) {
+      const lastRevert = await db.one<{ t: Date | null }>("SELECT max(reverted_at) AS t FROM board_changes WHERE board_id = $1 AND actor_key = $2", [boardId, actorKey]);
+      base = await db.one<{ state: Buffer }>(
+        `SELECT state FROM board_snapshots WHERE board_id = $1 AND kind = 'baseline' AND label = $2 AND created_at >= $3
+          ORDER BY created_at ASC LIMIT 1`,
+        [boardId, actorKey, lastRevert?.t ?? new Date(0)],
+      );
+    }
+    if (!base) {
+      const from = since ?? new Date(Math.min(...rows.map((r) => r.first_at.getTime())));
+      base = await db.one<{ state: Buffer }>("SELECT state FROM board_snapshots WHERE board_id = $1 AND created_at <= $2 ORDER BY created_at DESC LIMIT 1", [boardId, from]);
+    }
     const baseDoc = base ? docFromState(new Uint8Array(base.state)) : docFromState(Y.encodeStateAsUpdate(new Y.Doc()));
     const backupId = await snapshotNow(boardId, "一括取り消しの前", byUserId, "backup");
     const counts = { restored: 0, removed: 0 };
@@ -369,6 +395,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       await conn.disconnect();
     }
     await db.query("UPDATE board_changes SET reverted_at = now() WHERE board_id = $1 AND actor_key = $2 AND reverted_at IS NULL", [boardId, actorKey]);
+    baselines.delete(`${boardId}|${actorKey}`); // their next change starts from a fresh baseline
     return { ...counts, backupId };
   }
 
@@ -384,7 +411,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor };
+  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor, closeUserEverywhere };
 }
 
 export type Sync = ReturnType<typeof createSync>;

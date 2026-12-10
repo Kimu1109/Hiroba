@@ -1,0 +1,322 @@
+/** /admin: instance administration (admins only). */
+import { useCallback, useEffect, useState } from "react";
+import { IconCopy, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
+import { adminApi, errorMessage, moderationApi, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
+import { useAuth } from "../auth.tsx";
+import { linkProps } from "../router.ts";
+import { UserMenu } from "../components/UserMenu.tsx";
+import { Ico } from "../icons.tsx";
+
+type Tab = "overview" | "users" | "boards" | "reports" | "settings";
+const TABS: [Tab, string][] = [
+  ["overview", "概要"],
+  ["users", "ユーザー"],
+  ["boards", "ボード"],
+  ["reports", "通報"],
+  ["settings", "設定"],
+];
+const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
+const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
+
+export function AdminPage() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState<Tab>("overview");
+  const [error, setError] = useState("");
+  if (!user?.isAdmin)
+    return (
+      <main className="auth-page">
+        <div className="card auth-card">
+          <p>管理者だけが使えるページです。</p>
+          <a {...linkProps("/boards")}>ボード一覧へ</a>
+        </div>
+      </main>
+    );
+  return (
+    <main className="page">
+      <header className="page-header">
+        <a className="brand" {...linkProps("/boards")}>
+          Hiroba
+        </a>
+        <strong>管理画面</strong>
+        <span className="spacer" />
+        <UserMenu />
+      </header>
+      <section className="page-body">
+        <div className="tabs" role="tablist">
+          {TABS.map(([t, label]) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {error && <p className="error">{error}</p>}
+        {tab === "overview" && <OverviewTab onError={setError} />}
+        {tab === "users" && <UsersTab onError={setError} me={user.id} />}
+        {tab === "boards" && <BoardsTab onError={setError} />}
+        {tab === "reports" && <ReportsTab onError={setError} />}
+        {tab === "settings" && <SettingsTab onError={setError} />}
+      </section>
+    </main>
+  );
+}
+
+function OverviewTab({ onError }: { onError(e: string): void }) {
+  const [o, setO] = useState<Overview | null>(null);
+  useEffect(() => {
+    adminApi.overview().then(setO, (e) => onError(errorMessage(e)));
+  }, [onError]);
+  if (!o) return <p className="muted">読み込み中…</p>;
+  const items: [string, string][] = [
+    ["ユーザー", `${o.users} 人${o.disabledUsers ? ` (無効 ${o.disabledUsers})` : ""}`],
+    ["ボード", `${o.boards} 枚 (公開 ${o.publicBoards})`],
+    ["画像", `${o.images} 枚 · ${bytes(o.imageBytes)}`],
+    ["データベース", bytes(o.dbBytes)],
+    ["未対応の通報", `${o.openReports} 件`],
+    ["最近 30 日のゲスト", `${o.activeGuests} 人`],
+    ["いま開かれているボード", `${o.openBoards} 枚 · 接続 ${o.connections}`],
+    ["サーバーのメモリ", `${o.memoryMB} MB`],
+  ];
+  return (
+    <dl className="stats">
+      {items.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function LinkBox({ url, note }: { url: string; note: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="fresh-invite">
+      <p className="small">{note}</p>
+      <div className="copy-row">
+        <input readOnly value={url} onFocus={(e) => e.target.select()} aria-label="リンク" />
+        <button
+          onClick={async () => {
+            await navigator.clipboard?.writeText(url).catch(() => {});
+            setCopied(true);
+          }}
+        >
+          <Ico icon={IconCopy} />
+          {copied ? "コピーしました" : "コピー"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function UsersTab({ onError, me }: { onError(e: string): void; me: string }) {
+  const [q, setQ] = useState("");
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [link, setLink] = useState<{ url: string; note: string } | null>(null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const load = useCallback(() => adminApi.users(q).then((r) => setUsers(r.users), (e) => onError(errorMessage(e))), [q, onError]);
+  useEffect(() => {
+    const t = setTimeout(load, 250);
+    return () => clearTimeout(t);
+  }, [load]);
+  const run = (fn: () => Promise<unknown>) => async () => {
+    onError("");
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  };
+  return (
+    <>
+      <form
+        className="admin-create"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          await run(async () => {
+            const r = await adminApi.createUser(email, name);
+            setLink({ url: r.url, note: `${email} さん用です。このリンクを本人に送ってください。開くとパスワードを決めて使い始められます (7 日間有効)。` });
+            setEmail("");
+            setName("");
+          })();
+        }}
+      >
+        <input type="email" required placeholder="メールアドレス" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="新しいユーザーのメールアドレス" />
+        <input required placeholder="表示名" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} aria-label="新しいユーザーの表示名" />
+        <button className="primary">
+          <Ico icon={IconUserPlus} />
+          ユーザーを追加
+        </button>
+      </form>
+      {link && <LinkBox {...link} />}
+      <input className="admin-search" placeholder="名前・メールで検索" value={q} onChange={(e) => setQ(e.target.value)} aria-label="ユーザーを検索" />
+      {users === null ? (
+        <p className="muted">読み込み中…</p>
+      ) : (
+        <ul className="list">
+          {users.map((u) => (
+            <li key={u.id}>
+              <span>
+                <strong>{u.displayName}</strong> {u.isAdmin && <span className="badge">管理者</span>} {u.disabled && <span className="badge done">無効</span>}
+                <span className="muted small">
+                  {" "}
+                  {u.email} · ボード {u.boards} 枚 · {new Date(u.createdAt).toLocaleDateString()} 登録
+                </span>
+              </span>
+              <span className="row">
+                <button
+                  onClick={run(async () => {
+                    const r = await adminApi.resetLink(u.id);
+                    setLink({ url: r.url, note: `${u.displayName} さんのパスワード再設定リンクです (24 時間有効、1 回だけ使えます)。` });
+                  })}
+                >
+                  <Ico icon={IconKey} />
+                  再設定リンク
+                </button>
+                {u.id !== me && (
+                  <>
+                    <button onClick={run(() => adminApi.updateUser(u.id, { isAdmin: !u.isAdmin }))}>
+                      <Ico icon={IconShield} />
+                      {u.isAdmin ? "管理者を外す" : "管理者にする"}
+                    </button>
+                    <button
+                      className={u.disabled ? "" : "danger"}
+                      onClick={run(async () => {
+                        if (!u.disabled && !confirm(`${u.displayName} さんのアカウントを無効にしますか？ すぐにログアウトされます。`)) return;
+                        await adminApi.updateUser(u.id, { disabled: !u.disabled });
+                      })}
+                    >
+                      <Ico icon={u.disabled ? IconLockOpen : IconLock} />
+                      {u.disabled ? "有効にする" : "無効にする"}
+                    </button>
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function BoardsTab({ onError }: { onError(e: string): void }) {
+  const [q, setQ] = useState("");
+  const [boards, setBoards] = useState<AdminBoard[] | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => adminApi.boards(q).then((r) => setBoards(r.boards), (e) => onError(errorMessage(e))), 250);
+    return () => clearTimeout(t);
+  }, [q, onError]);
+  return (
+    <>
+      <input className="admin-search" placeholder="タイトル・URL で検索" value={q} onChange={(e) => setQ(e.target.value)} aria-label="ボードを検索" />
+      {boards === null ? (
+        <p className="muted">読み込み中…</p>
+      ) : (
+        <ul className="list">
+          {boards.map((b) => (
+            <li key={b.id}>
+              <span>
+                <a {...linkProps(`/b/${b.id}`)}>
+                  <strong>{b.title}</strong>
+                </a>{" "}
+                <span className="badge">{visLabel[b.visibility]}</span> {b.openReports > 0 && <span className="badge warn">通報 {b.openReports}</span>}
+                <span className="muted small">
+                  {" "}
+                  {b.owner} ({b.ownerEmail}) · {bytes(b.bytes)} · {new Date(b.updatedAt).toLocaleString()}
+                  {b.slug ? ` · /s/${b.slug}` : ""}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function ReportsTab({ onError }: { onError(e: string): void }) {
+  const [reports, setReports] = useState<Report[] | null>(null);
+  const load = useCallback(() => adminApi.reports().then((r) => setReports(r.reports), (e) => onError(errorMessage(e))), [onError]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  if (!reports) return <p className="muted">読み込み中…</p>;
+  if (!reports.length) return <p className="muted">未対応の通報はありません。</p>;
+  return (
+    <ul className="list">
+      {reports.map((r) => (
+        <li key={r.id} className="report">
+          <span>
+            <strong>{r.reason}</strong>
+            <span className="muted small">
+              {" "}
+              {r.boardTitle} · {r.reporter} · {new Date(r.createdAt).toLocaleString()}
+            </span>
+            {r.message && (
+              <span className="quote small">
+                {r.message.author}: {r.message.body}
+              </span>
+            )}
+          </span>
+          <span className="row">
+            <a className="button" {...linkProps(`/b/${r.boardId}${r.widgetId ? `#w=${r.widgetId}` : ""}`)}>
+              ボードで見る
+            </a>
+            <button onClick={async () => (await moderationApi.setReport(r.id, "resolved").catch((e) => onError(errorMessage(e))), load())}>対応済み</button>
+            <button onClick={async () => (await moderationApi.setReport(r.id, "dismissed").catch((e) => onError(errorMessage(e))), load())}>却下</button>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SettingsTab({ onError }: { onError(e: string): void }) {
+  const [s, setS] = useState<{ topBoardId: string | null; allowSignup: boolean; allowSignupFromEnv: boolean } | null>(null);
+  const { refresh } = useAuth();
+  useEffect(() => {
+    adminApi.settings().then(setS, (e) => onError(errorMessage(e)));
+  }, [onError]);
+  if (!s) return <p className="muted">読み込み中…</p>;
+  return (
+    <div className="settings-list">
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={s.allowSignup}
+          onChange={async (e) => {
+            try {
+              const r = await adminApi.saveSettings({ allowSignup: e.target.checked });
+              setS({ ...s, allowSignup: r.allowSignup });
+              await refresh();
+            } catch (err) {
+              onError(errorMessage(err));
+            }
+          }}
+        />
+        誰でもアカウントを作れるようにする
+      </label>
+      <p className="small muted">
+        オフのときは、招待リンクを受け取った人と、ここで追加したユーザーだけが登録できます。(環境変数 ALLOW_SIGNUP の値: {s.allowSignupFromEnv ? "オン" : "オフ"}。ここでの設定が優先されます)
+      </p>
+      <p className="small">
+        トップページ: {s.topBoardId ? <a {...linkProps("/")}>設定済み (表示する)</a> : "なし (ログイン画面)"}{" "}
+        <span className="muted">— 変更は公開ページのボードの「共有」から行えます。</span>
+      </p>
+      {s.topBoardId && (
+        <button
+          onClick={async () => {
+            await adminApi.saveSettings({ topBoardId: null }).catch((e) => onError(errorMessage(e)));
+            setS({ ...s, topBoardId: null });
+            await refresh();
+          }}
+        >
+          トップページの設定を外す
+        </button>
+      )}
+    </div>
+  );
+}

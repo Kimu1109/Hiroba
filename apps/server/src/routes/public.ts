@@ -45,29 +45,6 @@ export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: C
     return { board: boardJson(b!, a!.role) };
   });
 
-  app.get("/api/admin/settings", async (req) => {
-    if (!req.user?.isAdmin) fail(403, "forbidden");
-    const top = await topBoard();
-    return { topBoardId: top?.id ?? null };
-  });
-
-  app.put("/api/admin/settings", async (req) => {
-    if (!req.user?.isAdmin) fail(403, "forbidden", "管理者だけが設定できます");
-    const { topBoardId } = parse(z.object({ topBoardId: z.string().min(1).max(64).nullable() }), req.body);
-    if (topBoardId === null) {
-      await db.query("DELETE FROM instance_settings WHERE key = $1", [TOP_BOARD]);
-      return { topBoardId: null };
-    }
-    const b = await db.one<BoardRow>("SELECT * FROM boards WHERE id = $1 AND deleted_at IS NULL", [topBoardId]);
-    if (!b || !isPublic(b) || !b.slug) fail(400, "not_public", "トップページにできるのは公開ページのボードだけです");
-    await db.query(
-      `INSERT INTO instance_settings (key, value) VALUES ($1, to_jsonb($2::text))
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-      [TOP_BOARD, topBoardId],
-    );
-    return { topBoardId };
-  });
-
   // ---- server-rendered HTML ----
 
   async function template(): Promise<string | null> {

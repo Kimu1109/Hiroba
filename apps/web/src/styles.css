@@ -379,3 +379,16 @@ button.ghost { border-color: transparent; background: transparent; font-size: 20
 .quote { display: block; color: var(--muted); border-left: 3px solid var(--line); padding-left: 8px; margin-top: 4px; white-space: pre-wrap; }
 .list li.report { align-items: flex-start; }
 .badge.done { background: #e2e8f0; color: #475569; }
+
+/* ---------- admin ---------- */
+.page-body .tabs { margin: 12px 0 16px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 0; }
+.stats div { background: #fff; border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.stats dt { font-size: 12px; color: var(--muted); }
+.stats dd { margin: 4px 0 0; font-size: 18px; font-weight: 700; }
+.admin-create { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.admin-create input { flex: 1; min-width: 12em; min-height: 36px; }
+.admin-search { width: 100%; min-height: 36px; margin: 8px 0; }
+.page-body .list li { background: #fff; padding: 10px 12px; border-radius: 10px; margin-bottom: 6px; border: none; flex-wrap: wrap; }
+.badge.warn { background: #fee2e2; color: #991b1b; }
+.settings-list { display: flex; flex-direction: column; gap: 10px; background: #fff; padding: 16px; border-radius: 12px; }

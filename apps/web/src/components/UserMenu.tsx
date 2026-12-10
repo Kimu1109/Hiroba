@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { api } from "../api.ts";
+import { IconKey, IconLayoutGrid, IconLogout, IconSettings, IconX } from "@tabler/icons-react";
+import { accountApi, api, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
-import { IconLayoutGrid, IconLogout } from "@tabler/icons-react";
 
 export function UserMenu() {
   const { user, setUser } = useAuth();
   const [open, setOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   if (!user) return null;
   return (
     <div className="user-menu">
@@ -24,6 +25,22 @@ export function UserMenu() {
             <Ico icon={IconLayoutGrid} />
             ボード一覧
           </button>
+          {user.isAdmin && (
+            <button role="menuitem" onClick={() => navigate("/admin")}>
+              <Ico icon={IconSettings} />
+              管理画面
+            </button>
+          )}
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              setPwOpen(true);
+            }}
+          >
+            <Ico icon={IconKey} />
+            パスワードを変更
+          </button>
           <button
             role="menuitem"
             onClick={async () => {
@@ -37,6 +54,57 @@ export function UserMenu() {
           </button>
         </div>
       )}
+      {pwOpen && <PasswordDialog onClose={() => setPwOpen(false)} />}
+    </div>
+  );
+}
+
+function PasswordDialog({ onClose }: { onClose(): void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  return (
+    <div className="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="パスワードを変更"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError("");
+          try {
+            await accountApi.changePassword(current, next);
+            setDone(true);
+          } catch (err) {
+            setError(errorMessage(err));
+          }
+        }}
+      >
+        <div className="row-between">
+          <h2>パスワードを変更</h2>
+          <button type="button" className="ghost" onClick={onClose} aria-label="閉じる">
+            <Ico icon={IconX} />
+          </button>
+        </div>
+        {done ? (
+          <p>変更しました。ほかの端末ではログアウトされました。</p>
+        ) : (
+          <>
+            <label className="field">
+              今のパスワード
+              <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required autoComplete="current-password" />
+            </label>
+            <label className="field">
+              新しいパスワード (8文字以上)
+              <input type="password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} autoComplete="new-password" />
+            </label>
+            {error && <p className="error">{error}</p>}
+            <button className="primary">変更する</button>
+          </>
+        )}
+      </form>
     </div>
   );
 }

@@ -6,6 +6,8 @@ import { BoardsPage } from "./pages/Boards.tsx";
 import { InvitePage } from "./pages/Invite.tsx";
 import { BenchPage, BoardPage } from "./pages/Board.tsx";
 import { PublicPage } from "./pages/Public.tsx";
+import { AdminPage } from "./pages/Admin.tsx";
+import { ResetPage } from "./pages/Reset.tsx";
 
 export function App() {
   return (
@@ -23,7 +25,7 @@ function Routes() {
   // "/" is the admin's public top board when one is set (D13); otherwise it leads into the app
   const top = config?.topBoardSlug ?? null;
   // pages that need a login send you there and back
-  const needsLogin = (path === "/" && !top) || path === "/boards";
+  const needsLogin = (path === "/" && !top) || path === "/boards" || path === "/admin";
   useEffect(() => {
     if (loading) return;
     // a fresh install sends the entry pages to "create the admin account" (not /bench, /b/..., /invite/...)
@@ -41,6 +43,8 @@ function Routes() {
   if ((m = match("/b/:id", path))) return <BoardPage id={m.id!} />;
   if ((m = match("/invite/:token", path))) return <InvitePage token={m.token!} />;
   if ((m = match("/s/:slug", path))) return <PublicPage slug={m.slug!} />;
+  if ((m = match("/reset/:token", path))) return <ResetPage token={m.token!} />;
+  if (path === "/admin") return user ? <AdminPage /> : null;
   if (path === "/") return top ? <PublicPage slug={top} /> : null;
   return (
     <main className="auth-page">
