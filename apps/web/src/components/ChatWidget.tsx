@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { WidgetData } from "@hiroba/shared";
 import { boardApi, errorMessage, type ChatMessage } from "../api.ts";
 import { useBoard, useServerEvents } from "../board-context.tsx";
+import { ICON, Ico, TOOL_ICONS } from "../icons.tsx";
+import { IconSend, IconX } from "@tabler/icons-react";
 
 const time = (iso: string) => {
   const d = new Date(iso);
@@ -93,7 +95,10 @@ export function ChatWidget({ w }: { w: WidgetData }) {
 
   return (
     <div className="chat">
-      <div className="live-head">💬 {(w.props.title as string) || "チャット"}</div>
+      <div className="live-head live-title">
+        <Ico icon={TOOL_ICONS.chat} size={ICON.small} />
+        {(w.props.title as string) || "チャット"}
+      </div>
       {/* interactive area: the canvas must not start drags or zoom here */}
       <div className="chat-list w-scroll w-live" ref={listRef}>
         {!board?.online && <p className="muted small">チャットはサーバーに接続したボードで使えます</p>}
@@ -114,7 +119,7 @@ export function ChatWidget({ w }: { w: WidgetData }) {
                   title="削除"
                   onClick={() => boardApi.deleteChat(board!.boardId, roomId, m.id).catch((e) => setError(errorMessage(e)))}
                 >
-                  ×
+                  <Ico icon={IconX} size={14} />
                 </button>
               )}
             </div>
@@ -142,8 +147,8 @@ export function ChatWidget({ w }: { w: WidgetData }) {
                 }
               }}
             />
-            <button className="primary" onClick={send} disabled={sending || !text.trim()}>
-              送信
+            <button className="primary chat-send" onClick={send} disabled={sending || !text.trim()} aria-label="送信" title="送信 (Enter)">
+              <Ico icon={IconSend} />
             </button>
           </div>
         ) : (

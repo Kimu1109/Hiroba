@@ -321,6 +321,7 @@ type ButtonAction =
 | フロント | React + Vite | ウィジェットは複雑な UI (カレンダー/チャット) を持つため、コンポーネント指向が適する。代替: Svelte / SolidJS |
 | 描画 | **DOM + CSS transform** (ウィジェット) + **Canvas2D** (手描き・グリッド・ミニマップ) | §5.2 参照 |
 | リッチテキスト | Tiptap (ProseMirror) + y-prosemirror | Yjs と統合済み |
+| アイコン | [Tabler Icons](https://tabler.io/icons) (`@tabler/icons-react`) | 線の太さを揃えた (1.75) 一式で統一。絵文字・記号は使わない (`apps/web/src/icons.tsx`) |
 | 同期 | **Yjs** (CRDT) + Hocuspocus | 衝突解決・オフライン・Undo が揃う。代替: 自前 OT / Automerge / Liveblocks(SaaS のため不採用) |
 | サーバー | Node.js + Fastify | Hocuspocus と同居 |
 | DB | PostgreSQL (小規模向けに SQLite も選択可) | Drizzle ORM で両対応 |

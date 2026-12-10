@@ -21,6 +21,37 @@ import { HistoryDialog } from "./components/HistoryDialog.tsx";
 import { Minimap } from "./components/Minimap.tsx";
 import { Toc } from "./components/Toc.tsx";
 import { Reflow } from "./components/Reflow.tsx";
+import { ICON, Ico, TOOL_ICONS, type IconType } from "./icons.tsx";
+import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconArrowNarrowRight,
+  IconArrowsHorizontal,
+  IconArticle,
+  IconCircle,
+  IconDiamond,
+  IconDots,
+  IconEdit,
+  IconEye,
+  IconHistory,
+  IconLayoutBoard,
+  IconLayoutGrid,
+  IconLine,
+  IconListNumbers,
+  IconLock,
+  IconLockOpen,
+  IconLogin,
+  IconMap,
+  IconMinus,
+  IconPlayerPlay,
+  IconPlus,
+  IconShare,
+  IconSquare,
+  IconStackBack,
+  IconStackFront,
+  IconTrash,
+  IconZoomScan,
+} from "@tabler/icons-react";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
 
 const q = new URLSearchParams(location.search);
@@ -31,24 +62,24 @@ interface ToolDef {
   t: Tool | "image";
   label: string;
   key: string;
-  icon: string;
+  icon: IconType;
   /** shown directly in the phone toolbar; the rest go under "その他" */
   phone?: boolean;
 }
 
 const TOOLS: ToolDef[] = [
-  { t: "select", label: "選択", key: "V", icon: "↖", phone: true },
-  { t: "hand", label: "手のひら", key: "H", icon: "✋" },
-  { t: "sticky", label: "付箋", key: "N", icon: "🗒", phone: true },
-  { t: "text", label: "テキスト", key: "T", icon: "T", phone: true },
-  { t: "shape", label: "図形", key: "R", icon: "▭" },
-  { t: "pen", label: "ペン", key: "P", icon: "✎", phone: true },
-  { t: "image", label: "画像", key: "I", icon: "🖼", phone: true },
-  { t: "button", label: "ボタン", key: "B", icon: "⌖" },
-  { t: "frame", label: "フレーム", key: "F", icon: "⬚" },
-  { t: "connector", label: "矢印", key: "L", icon: "↗" },
-  { t: "chat", label: "チャット", key: "M", icon: "💬" },
-  { t: "calendar", label: "カレンダー", key: "C", icon: "📅" },
+  { t: "select", label: "選択", key: "V", icon: TOOL_ICONS.select, phone: true },
+  { t: "hand", label: "手のひら", key: "H", icon: TOOL_ICONS.hand },
+  { t: "sticky", label: "付箋", key: "N", icon: TOOL_ICONS.sticky, phone: true },
+  { t: "text", label: "テキスト", key: "T", icon: TOOL_ICONS.text, phone: true },
+  { t: "shape", label: "図形", key: "R", icon: TOOL_ICONS.shape },
+  { t: "pen", label: "ペン", key: "P", icon: TOOL_ICONS.pen, phone: true },
+  { t: "image", label: "画像", key: "I", icon: TOOL_ICONS.image, phone: true },
+  { t: "button", label: "ボタン", key: "B", icon: TOOL_ICONS.button },
+  { t: "frame", label: "フレーム", key: "F", icon: TOOL_ICONS.frame },
+  { t: "connector", label: "矢印", key: "L", icon: TOOL_ICONS.connector },
+  { t: "chat", label: "チャット", key: "M", icon: TOOL_ICONS.chat },
+  { t: "calendar", label: "カレンダー", key: "C", icon: TOOL_ICONS.calendar },
 ];
 
 const SWATCHES = ["#fde68a", "#bbf7d0", "#bfdbfe", "#fecaca", "#e9d5ff", "#fed7aa", "#ffffff"];
@@ -277,38 +308,46 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         <span className="spacer" />
         {publicMode && (
           <button className={reflow ? "on" : ""} onClick={() => setReflow((r) => !r)} title="フレームを縦に並べて読む / キャンバスで見る">
+            <Ico icon={reflow ? IconLayoutBoard : IconArticle} />
             {reflow ? "キャンバスで見る" : "記事で読む"}
           </button>
         )}
         {publicMode && isMemberEditor && (
           <a className="button" {...linkProps(`/b/${board.id}`)}>
+            <Ico icon={IconEdit} />
             編集する
           </a>
         )}
         {publicMode && user && !isMemberEditor && (
           <a className="button" {...linkProps("/boards")}>
+            <Ico icon={IconLayoutGrid} />
             ボード一覧
           </a>
         )}
         {canEdit && (
           <button className={`mode ${viewMode ? "on" : ""}`} onClick={() => setViewMode((v) => !v)} title="閲覧モードではボタンをクリックで実行できます">
-            {viewMode ? "閲覧" : "編集"}
-            <span className="long">モード</span>
+            <Ico icon={viewMode ? IconEye : IconEdit} />
+            <span>
+              {viewMode ? "閲覧" : "編集"}
+              <span className="long">モード</span>
+            </span>
           </button>
         )}
         {!bench && !publicMode && user && canEdit && (
           <button className="history-btn" onClick={() => setHistoryOpen(true)} title="履歴">
-            <span aria-hidden>🕘</span>
+            <Ico icon={IconHistory} />
             <span className="long">履歴</span>
           </button>
         )}
         {!bench && !publicMode && user && (
           <button className="share" onClick={() => setShareOpen(true)}>
+            <Ico icon={IconShare} />
             共有
           </button>
         )}
         {!bench && !user && (
           <a className="button" {...linkProps(`/login?next=${encodeURIComponent(location.pathname)}`)}>
+            <Ico icon={IconLogin} />
             ログイン
           </a>
         )}
@@ -324,20 +363,20 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
               onClick={() => pickTool(x.t)}
               title={`${x.label} (${x.key})`}
             >
-              <span className="icon">{x.icon}</span>
+              <Ico icon={x.icon} size={ICON.tool} className="icon" />
               <span className="label">{x.label}</span>
             </button>
           ))}
           <button className={`phone-only${moreOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen}>
-            <span className="icon">⋯</span>
+            <Ico icon={IconDots} size={ICON.tool} className="icon" />
             <span className="label">その他</span>
           </button>
           <span className="sep desktop-only" />
-          <button className="desktop-only" onClick={() => store.undo.undo()} title="元に戻す (Ctrl+Z)">
-            <span className="icon">↶</span>
+          <button className="desktop-only" onClick={() => store.undo.undo()} title="元に戻す (Ctrl+Z)" aria-label="元に戻す">
+            <Ico icon={IconArrowBackUp} size={ICON.tool} className="icon" />
           </button>
-          <button className="desktop-only" onClick={() => store.undo.redo()} title="やり直す (Ctrl+Shift+Z)">
-            <span className="icon">↷</span>
+          <button className="desktop-only" onClick={() => store.undo.redo()} title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す">
+            <Ico icon={IconArrowForwardUp} size={ICON.tool} className="icon" />
           </button>
         </nav>
       )}
@@ -345,14 +384,14 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         <div className="more-sheet" role="menu">
           {TOOLS.filter((x) => !x.phone).map((x) => (
             <button key={x.t} className={tool === x.t ? "on" : ""} onClick={() => pickTool(x.t)} role="menuitem">
-              <span className="icon">{x.icon}</span> {x.label}
+              <Ico icon={x.icon} className="icon" /> {x.label}
             </button>
           ))}
           <button onClick={() => (store.undo.undo(), setMoreOpen(false))} role="menuitem">
-            <span className="icon">↶</span> 元に戻す
+            <Ico icon={IconArrowBackUp} className="icon" /> 元に戻す
           </button>
           <button onClick={() => (store.undo.redo(), setMoreOpen(false))} role="menuitem">
-            <span className="icon">↷</span> やり直す
+            <Ico icon={IconArrowForwardUp} className="icon" /> やり直す
           </button>
         </div>
       )}
@@ -369,20 +408,21 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         />
       )}
       <div className="zoombar">
-        <button className={tocOpen ? "on" : ""} onClick={() => setTocOpen((o) => !o)} title="目次 (フレームの一覧)">
-          目次
+        <button className={tocOpen ? "on" : ""} onClick={() => setTocOpen((o) => !o)} aria-label="目次" title="目次 (フレームの一覧)">
+          <Ico icon={IconListNumbers} />
         </button>
         <button className={minimapOpen ? "on" : ""} onClick={() => setMinimapOpen((o) => !o)} aria-label="ミニマップ" title="ミニマップ">
-          ▦
+          <Ico icon={IconMap} />
         </button>
-        <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8)} aria-label="縮小">
-          −
+        <span className="zoombar-sep" />
+        <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8)} aria-label="縮小" title="縮小 (-)">
+          <Ico icon={IconMinus} />
         </button>
-        <button onClick={() => apiRef.current?.fitAll()} title="全体表示 (1)">
-          全体
+        <button onClick={() => apiRef.current?.fitAll()} aria-label="全体表示" title="全体表示 (1)">
+          <Ico icon={IconZoomScan} />
         </button>
-        <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 1.25)} aria-label="拡大">
-          ＋
+        <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 1.25)} aria-label="拡大" title="拡大 (+)">
+          <Ico icon={IconPlus} />
         </button>
       </div>
 
@@ -407,6 +447,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <div className="row">
               {(["rect", "ellipse", "diamond"] as const).map((sh) => (
                 <button key={sh} className={one.props.shape === sh ? "on" : ""} onClick={() => store.update(one.id, { props: { ...one.props, shape: sh } })}>
+                  <Ico icon={{ rect: IconSquare, ellipse: IconCircle, diamond: IconDiamond }[sh]} />
                   {{ rect: "四角", ellipse: "楕円", diamond: "ひし形" }[sh]}
                 </button>
               ))}
@@ -417,8 +458,14 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <>
               <div className="row">
                 {(["end", "both", "none"] as const).map((a) => (
-                  <button key={a} className={one.props.arrow === a ? "on" : ""} onClick={() => store.update(one.id, { props: { ...one.props, arrow: a } })}>
-                    {{ end: "→", both: "↔", none: "—" }[a]}
+                  <button
+                    key={a}
+                    className={one.props.arrow === a ? "on" : ""}
+                    aria-label={{ end: "片矢印", both: "両矢印", none: "線のみ" }[a]}
+                    title={{ end: "片矢印", both: "両矢印", none: "線のみ" }[a]}
+                    onClick={() => store.update(one.id, { props: { ...one.props, arrow: a } })}
+                  >
+                    <Ico icon={{ end: IconArrowNarrowRight, both: IconArrowsHorizontal, none: IconLine }[a]} />
                   </button>
                 ))}
               </div>
@@ -461,8 +508,14 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <ButtonEditor w={one} store={store} camera={camera} picking={pickTarget} setPicking={setPickTarget} run={(a) => apiRef.current?.runAction(a)} />
           )}
           <div className="row">
-            <button onClick={() => store.bringToFront(selected.map((w) => w.id))}>前面へ</button>
-            <button onClick={() => store.sendToBack(selected.map((w) => w.id))}>背面へ</button>
+            <button onClick={() => store.bringToFront(selected.map((w) => w.id))}>
+              <Ico icon={IconStackFront} />
+              前面へ
+            </button>
+            <button onClick={() => store.sendToBack(selected.map((w) => w.id))}>
+              <Ico icon={IconStackBack} />
+              背面へ
+            </button>
             <button
               disabled={selected.every((w) => w.locked) && board.role !== "owner"}
               title={selected.every((w) => w.locked) && board.role !== "owner" ? "ロック解除はオーナーのみ" : undefined}
@@ -471,6 +524,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
                 store.updateMany(selected.map((w) => [w.id, { locked: lock }]));
               }}
             >
+              <Ico icon={selected.every((w) => w.locked) ? IconLockOpen : IconLock} />
               {selected.every((w) => w.locked) ? "ロック解除" : "ロック"}
             </button>
             <button
@@ -480,6 +534,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
                 setSelection(new Set());
               }}
             >
+              <Ico icon={IconTrash} />
               削除
             </button>
           </div>
@@ -577,7 +632,8 @@ function ButtonEditor({
           今の表示位置
         </button>
         <button onClick={() => run(action)} title="Ctrl+クリックでも実行">
-          ▶ 実行
+          <Ico icon={IconPlayerPlay} />
+          実行
         </button>
       </div>
     </>

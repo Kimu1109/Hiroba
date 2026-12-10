@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { boardApi, errorMessage, type Board, type Snapshot } from "../api.ts";
+import { Ico } from "../icons.tsx";
+import { IconX } from "@tabler/icons-react";
 
 /** Board history: save the current state with a name, or (owner) go back to an earlier one. */
 export function HistoryDialog({ board, onClose, onRestored }: { board: Board; onClose(): void; onRestored(msg: string): void }) {
@@ -55,7 +57,7 @@ export function HistoryDialog({ board, onClose, onRestored }: { board: Board; on
         <div className="row-between">
           <h2>履歴</h2>
           <button className="ghost" onClick={onClose} aria-label="閉じる">
-            ×
+            <Ico icon={IconX} />
           </button>
         </div>
         <p className="small muted">編集中は 10 分ごとに自動で保存されます。名前を付けて今の状態を残すこともできます。</p>

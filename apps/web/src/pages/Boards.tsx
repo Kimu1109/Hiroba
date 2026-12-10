@@ -3,6 +3,8 @@ import { api, errorMessage, type Board } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
 import { UserMenu } from "../components/UserMenu.tsx";
+import { Ico } from "../icons.tsx";
+import { IconPlus } from "@tabler/icons-react";
 
 const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者" } as const;
 
@@ -38,7 +40,8 @@ export function BoardsPage() {
         <div className="row-between">
           <h1>ボード</h1>
           <button className="primary" onClick={create} disabled={creating}>
-            ＋ 新しいボード
+            <Ico icon={IconPlus} />
+            新しいボード
           </button>
         </div>
         {error && <p className="error">{error}</p>}

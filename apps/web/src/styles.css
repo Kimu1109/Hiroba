@@ -16,6 +16,17 @@ button {
   border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 10px; cursor: pointer; min-height: 32px;
 }
 button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+/* Tabler icons sit next to their label */
+button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+button svg, .button svg { flex: none; }
+.live-title { display: flex; align-items: center; gap: 6px; }
+.zoombar { align-items: center; }
+.zoombar button { min-width: 34px; padding: 0 7px; }
+.zoombar-sep { width: 1px; height: 20px; background: var(--line); margin: 0 2px; }
+.lock-badge { display: inline-flex; background: #fff; border-radius: 50%; padding: 2px; box-shadow: 0 1px 3px rgba(0,0,0,.2); color: #475569; }
+.chat-send { min-width: 40px; padding: 0 10px; }
+.menu button, .toc li button, .more-sheet button { justify-content: flex-start; }
+.inspector .row button { gap: 4px; }
 button:disabled { opacity: 0.4; cursor: default; }
 button.danger { color: #b91c1c; }
 input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; background: #fff; min-width: 0; }
@@ -35,7 +46,7 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
 .w { position: absolute; left: 0; top: 0; transform-origin: 0 0; contain: layout style; }
 .w.sel { outline: 2px solid var(--accent); outline-offset: 2px; }
 .w.locked.sel { outline-style: dashed; }
-.lock-badge { position: absolute; right: -8px; top: -10px; font-size: 14px; }
+.lock-badge { position: absolute; right: -8px; top: -10px; }
 
 .sticky { width: 100%; height: 100%; padding: 12px; box-shadow: 0 1px 1px rgba(0,0,0,.08), 0 6px 12px -6px rgba(0,0,0,.25); overflow: hidden; }
 .text { width: 100%; height: 100%; white-space: pre-wrap; word-break: break-word; line-height: 1.4; overflow: hidden; }
@@ -116,7 +127,8 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
   background: var(--panel); padding: 6px; border-radius: 12px; box-shadow: var(--shadow);
   max-height: calc(100% - 140px); overflow-y: auto;
 }
-.toolbar button { width: 44px; height: 44px; padding: 0; border: none; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.toolbar button { width: 50px; height: 46px; padding: 0; border: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.toolbar .label { white-space: nowrap; }
 .toolbar .icon { font-size: 18px; line-height: 1; }
 .toolbar .label { font-size: 9px; color: var(--muted); }
 .toolbar button.on .label { color: #cbd5e1; }
@@ -131,6 +143,7 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
 .settings-toggle { position: absolute; right: 10px; bottom: 56px; box-shadow: var(--shadow); }
 .inspector .row, .settings .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .inspector label.row input { flex: 1; }
+.inspector label.row input[type="checkbox"] { flex: none; }
 .settings .row:first-child { justify-content: space-between; }
 .muted { color: var(--muted); }
 .swatches button { width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%; }
@@ -225,7 +238,7 @@ button.ghost { border-color: transparent; background: transparent; font-size: 20
 /* ---------- phone toolbar overflow ---------- */
 .phone-only { display: none !important; }
 .more-sheet {
-  position: absolute; left: 8px; right: 8px; bottom: calc(72px + env(safe-area-inset-bottom)); background: var(--panel);
+  position: absolute; left: 8px; right: 8px; bottom: calc(72px + env(safe-area-inset-bottom)); background: #fff; z-index: 6;
   border-radius: 14px; box-shadow: var(--shadow); padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; z-index: 5;
 }
 .more-sheet button { min-height: 44px; text-align: left; border: none; }

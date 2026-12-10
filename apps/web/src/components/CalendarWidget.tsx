@@ -7,6 +7,8 @@ import { createPortal } from "react-dom";
 import type { WidgetData } from "@hiroba/shared";
 import { boardApi, errorMessage, type CalendarEvent } from "../api.ts";
 import { useBoard, useServerEvents } from "../board-context.tsx";
+import { ICON, Ico, TOOL_ICONS } from "../icons.tsx";
+import { IconChevronLeft, IconChevronRight, IconDownload, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 
 const DAY = 86_400_000;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -80,17 +82,24 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
   return (
     <div className="calendar">
       <div className="live-head cal-head">
-        <span>📅 {(w.props.title as string) || "カレンダー"}</span>
+        <span className="live-title">
+          <Ico icon={TOOL_ICONS.calendar} size={ICON.small} />
+          {(w.props.title as string) || "カレンダー"}
+        </span>
         <span className="cal-nav w-live">
-          <button onClick={() => step(-1)} aria-label="前へ">‹</button>
+          <button onClick={() => step(-1)} aria-label="前へ">
+            <Ico icon={IconChevronLeft} size={ICON.small} />
+          </button>
           <button onClick={() => setCursor(startOfDay(new Date()))}>今日</button>
-          <button onClick={() => step(1)} aria-label="次へ">›</button>
+          <button onClick={() => step(1)} aria-label="次へ">
+            <Ico icon={IconChevronRight} size={ICON.small} />
+          </button>
           <strong className="cal-title">{title}</strong>
           <button className={view === "month" ? "on" : ""} onClick={() => setView("month")}>月</button>
           <button className={view === "week" ? "on" : ""} onClick={() => setView("week")}>週</button>
           {board?.online && (
             <a className="cal-ics" href={boardApi.icsUrl(board.boardId, calId)} download title=".ics で書き出し">
-              ⇩
+              <Ico icon={IconDownload} size={ICON.small} />
             </a>
           )}
         </span>
@@ -116,7 +125,7 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
                 {day.getDate()}
                 {canEdit && (
                   <button className="cal-add" aria-label={`${ymd(day)} に予定を追加`} onClick={() => setDialog({ day })}>
-                    ＋
+                    <Ico icon={IconPlus} size={14} />
                   </button>
                 )}
               </div>
@@ -211,7 +220,7 @@ function EventDialog({
         <div className="row-between">
           <h2>{event ? (readOnly ? "予定" : "予定を編集") : "予定を追加"}</h2>
           <button type="button" className="ghost" onClick={onClose} aria-label="閉じる">
-            ×
+            <Ico icon={IconX} />
           </button>
         </div>
         <label className="field">
@@ -252,6 +261,7 @@ function EventDialog({
                   onClose();
                 }}
               >
+                <Ico icon={IconTrash} />
                 削除
               </button>
             ) : (

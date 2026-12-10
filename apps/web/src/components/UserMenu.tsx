@@ -2,6 +2,8 @@ import { useState } from "react";
 import { api } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
+import { Ico } from "../icons.tsx";
+import { IconLayoutGrid, IconLogout } from "@tabler/icons-react";
 
 export function UserMenu() {
   const { user, setUser } = useAuth();
@@ -19,6 +21,7 @@ export function UserMenu() {
             <span className="muted small">{user.email}</span>
           </div>
           <button role="menuitem" onClick={() => navigate("/boards")}>
+            <Ico icon={IconLayoutGrid} />
             ボード一覧
           </button>
           <button
@@ -29,6 +32,7 @@ export function UserMenu() {
               navigate("/login", { replace: true });
             }}
           >
+            <Ico icon={IconLogout} />
             ログアウト
           </button>
         </div>

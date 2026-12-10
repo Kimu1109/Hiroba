@@ -9,6 +9,8 @@ import type { WidgetData } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
+import { Ico } from "./icons.tsx";
+import { IconArrowRight, IconExternalLink, IconLock } from "@tabler/icons-react";
 
 export interface WidgetViewProps {
   w: WidgetData;
@@ -31,7 +33,11 @@ export const WidgetView = memo(function WidgetView({ w, selected, editing, onTex
   return (
     <div className={cls} style={style} data-wid={w.id}>
       <Body w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} imageScale={w.type === "image" ? imageScale : 1} assetsUrl={assetsUrl} />
-      {w.locked && <span className="lock-badge" aria-label="ロック中">🔒</span>}
+      {w.locked && (
+        <span className="lock-badge">
+          <Ico icon={IconLock} size={14} label="ロック中" />
+        </span>
+      )}
     </div>
   );
 }, sameProps);
@@ -80,7 +86,11 @@ function Body({ w, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: Om
       return (
         <div className="wbutton" role="button">
           <span>{(w.props.label as string) || "ボタン"}</span>
-          {a && <span className="button-kind">{a.kind === "openUrl" ? "↗" : "⌖"}</span>}
+          {a && (
+            <span className="button-kind">
+              <Ico icon={a.kind === "openUrl" ? IconExternalLink : IconArrowRight} size={16} />
+            </span>
+          )}
         </div>
       );
     }

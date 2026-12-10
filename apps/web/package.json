@@ -11,6 +11,7 @@
   "dependencies": {
     "@hiroba/shared": "^0.0.0",
     "@hocuspocus/provider": "^4.10.0",
+    "@tabler/icons-react": "^3.56.0",
     "@tiptap/extension-collaboration": "^3.35.2",
     "@tiptap/pm": "^3.35.2",
     "@tiptap/react": "^3.35.2",

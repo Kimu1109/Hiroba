@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage, type Board, type Invite, type Member } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
+import { Ico } from "../icons.tsx";
+import { IconX } from "@tabler/icons-react";
 
 const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者" } as const;
 
@@ -54,7 +56,7 @@ export function ShareDialog({ board, onClose, onBoardChange }: { board: Board; o
         <div className="row-between">
           <h2>共有</h2>
           <button className="ghost" onClick={onClose} aria-label="閉じる">
-            ×
+            <Ico icon={IconX} />
           </button>
         </div>
         {error && <p className="error">{error}</p>}

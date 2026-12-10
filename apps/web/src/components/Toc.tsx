@@ -1,6 +1,8 @@
 /** Table of contents: the board's frames, in presentation order, as jump links. */
 import type { WidgetData } from "@hiroba/shared";
 import type { BoardStore } from "../store.ts";
+import { Ico } from "../icons.tsx";
+import { IconX } from "@tabler/icons-react";
 
 export function tocFrames(store: BoardStore): WidgetData[] {
   return [...store.widgets.values()]
@@ -23,7 +25,7 @@ export function Toc({ store, onJump, onClose }: { store: BoardStore; onJump(id: 
       <div className="row-between">
         <strong>目次</strong>
         <button className="ghost" onClick={onClose} aria-label="閉じる">
-          ×
+          <Ico icon={IconX} />
         </button>
       </div>
       {frames.length === 0 ? (
