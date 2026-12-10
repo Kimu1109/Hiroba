@@ -53,7 +53,7 @@ export interface HirobaServer {
 }
 
 export async function buildServer(config: Config): Promise<HirobaServer> {
-  const db = new Db(config.databaseUrl);
+  const db = await Db.connect(config.databaseUrl);
   const applied = await db.migrate();
   const auth = new Auth(db);
   const secrets = await Secrets.load(db, config.appSecret);

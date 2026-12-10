@@ -21,20 +21,27 @@ export interface TestServer {
   stop(): Promise<void>;
 }
 
+/** TEST_DB=pglite runs every test on the built-in database instead of a PostgreSQL server. */
+const PGLITE = process.env.TEST_DB === "pglite";
+
 export async function startServer(over: Partial<Config> = {}): Promise<TestServer> {
   const dbName = `hiroba_test_${randomBytes(6).toString("hex")}`;
-  const admin = new pg.Client({ connectionString: BASE_URL });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE ${dbName}`);
-  await admin.end();
-  const url = new URL(BASE_URL);
-  url.pathname = `/${dbName}`;
   const dataDir = await mkdtemp(join(tmpdir(), "hiroba-test-"));
+  let databaseUrl = `pglite:${join(dataDir, "db")}`;
+  if (!PGLITE) {
+    const admin = new pg.Client({ connectionString: BASE_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${dbName}`);
+    await admin.end();
+    const url = new URL(BASE_URL);
+    url.pathname = `/${dbName}`;
+    databaseUrl = url.toString();
+  }
   const config: Config = {
     port: 0,
     host: "127.0.0.1",
     publicUrl: "http://localhost:3000",
-    databaseUrl: url.toString(),
+    databaseUrl,
     dataDir,
     webDist: "",
     allowSignup: true,
@@ -63,10 +70,12 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     },
     async stop() {
       await t.server.close();
-      const a = new pg.Client({ connectionString: BASE_URL });
-      await a.connect();
-      await a.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
-      await a.end();
+      if (!PGLITE) {
+        const a = new pg.Client({ connectionString: BASE_URL });
+        await a.connect();
+        await a.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+        await a.end();
+      }
       await rm(dataDir, { recursive: true, force: true });
     },
   };

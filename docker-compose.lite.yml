@@ -1,0 +1,55 @@
+# Hiroba, one-container setup: app with its built-in database (PGlite) + Caddy (automatic HTTPS).
+# No PostgreSQL container: the database lives in the app's /data volume with the images.
+#   cp .env.example .env   # set HIROBA_DOMAIN, and COMPOSE_FILE=docker-compose.lite.yml
+#   docker compose up -d
+# Then open https://<HIROBA_DOMAIN>/ and create the first (admin) account.
+
+services:
+  app:
+    build: .
+    image: ${HIROBA_IMAGE:-hiroba:latest}
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${HIROBA_DOMAIN:?set HIROBA_DOMAIN in .env}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      ASSETS_URL: ${ASSETS_URL:-}
+      IMPORT_MAX_MB: ${IMPORT_MAX_MB:-200}
+      APP_SECRET: ${APP_SECRET:-}
+      NG_WORDS: ${NG_WORDS:-}
+      EMBED_ALLOWED_HOSTS: ${EMBED_ALLOWED_HOSTS:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_NAME: ${OIDC_NAME:-}
+      OIDC_ALLOW_SIGNUP: ${OIDC_ALLOW_SIGNUP:-true}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768}
+    volumes:
+      - app-data:/data
+    mem_limit: ${APP_MEM_LIMIT:-1g}
+
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      HIROBA_DOMAIN: ${HIROBA_DOMAIN}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      IMPORT_MAX_MB: ${IMPORT_MAX_MB:-200}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  app-data:
+  caddy-data:
+  caddy-config:

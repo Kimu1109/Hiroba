@@ -18,6 +18,7 @@ export interface Config {
   host: string;
   /** Public origin, e.g. https://hiroba.example.com (used for invite URLs and the Origin check). */
   publicUrl: string;
+  /** postgres://... (a PostgreSQL server) or pglite:<dir> (built in, no server); default pglite:DATA_DIR/db */
   databaseUrl: string;
   /** Where uploaded images are stored. */
   dataDir: string;
@@ -60,8 +61,8 @@ const bool = (v: string | undefined, d: boolean) => (v === undefined || v === ""
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = Number(env.PORT ?? 3000);
   const publicUrl = (env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, "");
-  const databaseUrl = env.DATABASE_URL ?? "";
-  if (!databaseUrl) throw new Error("DATABASE_URL is required (e.g. postgres://hiroba:hiroba@localhost:5432/hiroba)");
+  // no DATABASE_URL: the built-in database (PGlite) keeps its files in DATA_DIR/db
+  const databaseUrl = env.DATABASE_URL || `pglite:${resolve(env.DATA_DIR ?? "./data", "db")}`;
   return {
     port,
     host: env.HOST ?? "0.0.0.0",

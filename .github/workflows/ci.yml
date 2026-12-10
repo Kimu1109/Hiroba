@@ -40,6 +40,21 @@ jobs:
       - run: npm test
       - run: npm run build -w @hiroba/web
 
+  # the same tests on the built-in database (PGlite): no PostgreSQL server
+  test-pglite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TEST_DB: pglite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -59,5 +74,20 @@ jobs:
           curl -skf https://localhost/healthz
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/boards)" = 200
       - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: One-container setup (built-in database)
+        run: |
+          docker compose down -v
+          printf 'HIROBA_DOMAIN=localhost\nCOMPOSE_FILE=docker-compose.lite.yml\n' > .env
+          docker compose up -d --no-build
+          for i in $(seq 1 60); do
+            if curl -skf https://localhost/healthz; then echo; break; fi
+            sleep 2
+          done
+          curl -skf https://localhost/healthz
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/boards)" = 200
+          test "$(docker compose ps --services)" = "$(printf 'app\ncaddy')"
+      - name: Logs on failure (one container)
         if: failure()
         run: docker compose logs --tail 100
