@@ -1,6 +1,6 @@
 /** Board moderation for the owner (and instance admins): recent writers, reports, bans. */
 import { useCallback, useEffect, useState } from "react";
-import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconEye, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconWorldDownload, IconEye, IconX } from "@tabler/icons-react";
 import { errorMessage, moderationApi, templatesApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
 import { Ico } from "../icons.tsx";
 import { navigate } from "../router.ts";
@@ -198,6 +198,15 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
               .zip で書き出す
             </a>
             <p className="small muted">共有の設定・メンバー・締め出し・履歴は含まれません。チャットの発言者は名前だけが残ります。</p>
+            <hr />
+            <a className="button" href={`/api/boards/${board.id}/static`} download>
+              <Ico icon={IconWorldDownload} />
+              静的サイトとして書き出す (.zip)
+            </a>
+            <p className="small muted">
+              index.html と画像だけのサイトです。どこのウェブサーバーにも置けます。フレームが 1 つずつの節になり、ボタンはページ内リンクになります
+              {board.publishMode === "draft" ? " (下書きモードなので、公開済みの版を書き出します)" : ""}。チャットは表示されず、カレンダーは 90 日先までの予定の一覧になります。
+            </p>
             <TemplateBox boardId={board.id} />
           </div>
         )}

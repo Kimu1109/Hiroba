@@ -19,12 +19,12 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { z } from "zod";
-import { checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
+import { boardOutline, renderStaticSite, type StaticEvent, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
 import { cloneWidgetMap } from "@hiroba/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { boardAccess, type BoardRow } from "../access.ts";
+import { atLeast, boardAccess, type BoardRow } from "../access.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId } from "../ids.ts";
 import { assetDir, ingestImage } from "./assets.ts";
@@ -110,6 +110,53 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       .header("Content-Type", "application/zip")
       .header("Content-Disposition", `attachment; filename="board.hiroba.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
       .send(Buffer.from(zip));
+  });
+
+  // ---- static site (M4): one HTML page + images, to host anywhere ----
+  app.get("/api/boards/:id/static", async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
+    const a = await boardAccess(db, id, user.id);
+    if (!a) fail(404, "not_found");
+    if (!a!.member || !atLeast(a!.role, "editor")) fail(403, "forbidden", "静的サイトを書き出せるのは編集者とオーナーです");
+    const board = a!.board as BoardRow;
+    // a page in draft mode exports what visitors see: the published version
+    const state = board.publish_mode === "draft" && board.published_state ? (board.published_state as Buffer) : await sync.currentState(id);
+    const doc = docFromState(state);
+
+    // upcoming events (90 days), shown as visitors would see them
+    const rows = await db.query<{ calendar_id: string; title: string; starts_at: Date; ends_at: Date; all_day: boolean; privacy_mode: string | null }>(
+      `SELECT e.calendar_id, e.title, e.starts_at, e.ends_at, e.all_day, l.privacy_mode FROM calendar_events e LEFT JOIN calendar_links l ON l.id = e.link_id
+        WHERE e.board_id = $1 AND e.deleted_at IS NULL AND e.ends_at > now() AND e.starts_at < now() + interval '90 days' ORDER BY e.starts_at LIMIT 500`,
+      [id],
+    );
+    const events = new Map<string, StaticEvent[]>();
+    for (const r of rows) {
+      const list = events.get(r.calendar_id) ?? events.set(r.calendar_id, []).get(r.calendar_id)!;
+      if (list.length < 30) list.push({ title: r.privacy_mode === "busy" ? "予定あり" : r.title, startsAt: r.starts_at, endsAt: r.ends_at, allDay: r.all_day });
+    }
+
+    const outline = boardOutline(doc);
+    const text = outline.sections.flatMap((s) => [s.title, ...s.texts]).join(" ").replace(/\s+/g, " ").trim();
+    const site = renderStaticSite(doc, {
+      title: board.title,
+      description: text.length > 160 ? `${text.slice(0, 157)}…` : text,
+      imagePath: (src) => `images/${src.slice("/assets/".length)}.webp`,
+      events,
+      embedHosts: config.embedHosts,
+      generatedAt: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+    });
+    const files: Zippable = { "index.html": strToU8(site.html) };
+    for (const src of site.images) {
+      const hash = src.slice("/assets/".length);
+      const buf = await readFile(join(assetDir(config, hash), "1024.webp")).catch(() => null);
+      if (buf) files[`images/${hash}.webp`] = [buf, { level: 0 }];
+    }
+    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "site"}-site.zip`;
+    return reply
+      .header("Content-Type", "application/zip")
+      .header("Content-Disposition", `attachment; filename="site.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .send(Buffer.from(zipSync(files)));
   });
 
   // ---- import ----

@@ -6,3 +6,4 @@ export * from "./restore.ts";
 export * from "./outline.ts";
 export * from "./embed.ts";
 export * from "./templates.ts";
+export * from "./static-site.ts";

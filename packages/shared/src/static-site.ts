@@ -1,0 +1,291 @@
+/**
+ * Static site export (M4): one self-contained HTML page from a board document.
+ *
+ * Each frame (in presentation order) becomes a section that is scaled to the
+ * window by a few lines of inline script (without script it scrolls
+ * sideways); widgets outside every frame go into a last section. Jump buttons
+ * become in-page links, images are files next to the page, chat and live
+ * widgets become static notes. Every value from the board is escaped, and
+ * colours and sizes are checked, so the page cannot carry markup or styles
+ * someone typed into the board.
+ */
+import * as Y from "yjs";
+import { embedFrameUrl } from "./embed.ts";
+import { getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
+import { orderFrames } from "./outline.ts";
+
+export interface StaticEvent {
+  title: string;
+  startsAt: Date;
+  endsAt: Date;
+  allDay: boolean;
+}
+
+export interface StaticOptions {
+  title: string;
+  description?: string;
+  /** "/assets/<hash>" → path of the file in the export (null: leave the image out) */
+  imagePath(src: string): string | null;
+  /** upcoming events per calendar widget id (already filtered for what visitors may see) */
+  events?: Map<string, StaticEvent[]>;
+  embedHosts?: readonly string[];
+  /** e.g. "2026-12-10 12:00", shown in the footer */
+  generatedAt?: string;
+}
+
+const esc = (s: unknown) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+/** A colour we are sure is only a colour. */
+const color = (v: unknown, d: string) => (typeof v === "string" && /^(#[0-9a-f]{3,8}|rgba?\([\d.,\s%]+\)|[a-z]{3,20})$/i.test(v.trim()) ? v.trim() : d);
+const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+const px = (n: number) => `${Math.round(n * 100) / 100}px`;
+const safeHref = (h: unknown) => (typeof h === "string" && /^(https?:|mailto:)/i.test(h.trim()) ? h.trim() : null);
+
+// ---- rich text (Tiptap / ProseMirror nodes as Yjs XML) → HTML ----
+
+const BLOCKS: Record<string, string> = { paragraph: "p", bulletList: "ul", orderedList: "ol", listItem: "li", blockquote: "blockquote" };
+
+function richText(t: Y.XmlText): string {
+  return (t.toDelta() as { insert: unknown; attributes?: Record<string, Record<string, unknown>> }[])
+    .map((op) => {
+      let s = typeof op.insert === "string" ? esc(op.insert) : "";
+      const a = op.attributes ?? {};
+      if (a.code) s = `<code>${s}</code>`;
+      if (a.bold) s = `<strong>${s}</strong>`;
+      if (a.italic) s = `<em>${s}</em>`;
+      if (a.underline) s = `<u>${s}</u>`;
+      if (a.strike) s = `<s>${s}</s>`;
+      const href = safeHref(a.link?.href);
+      if (href) s = `<a href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank">${s}</a>`;
+      return s;
+    })
+    .join("");
+}
+
+function richNode(n: Y.XmlElement | Y.XmlText): string {
+  if (n instanceof Y.XmlText) return richText(n);
+  const inner = n.toArray().map((c) => richNode(c as Y.XmlElement | Y.XmlText)).join("");
+  if (n.nodeName === "heading") {
+    const l = Math.min(3, Math.max(1, Number(n.getAttribute("level")) || 1));
+    return `<h${l}>${inner}</h${l}>`;
+  }
+  if (n.nodeName === "codeBlock") return `<pre><code>${inner}</code></pre>`;
+  if (n.nodeName === "horizontalRule") return "<hr>";
+  if (n.nodeName === "hardBreak") return "<br>";
+  const tag = BLOCKS[n.nodeName];
+  return tag ? `<${tag}>${inner}</${tag}>` : `<div>${inner}</div>`;
+}
+
+export function richToHtml(f: Y.XmlFragment): string {
+  return f
+    .toArray()
+    .map((c) => richNode(c as Y.XmlElement | Y.XmlText))
+    .join("");
+}
+
+// ---- geometry ----
+
+interface Pt {
+  x: number;
+  y: number;
+}
+const center = (w: WidgetData): Pt => ({ x: w.x + w.w / 2, y: w.y + w.h / 2 });
+function exitPoint(w: WidgetData, toward: Pt): Pt {
+  const c = center(w);
+  const dx = toward.x - c.x;
+  const dy = toward.y - c.y;
+  if (dx === 0 && dy === 0) return c;
+  const k = Math.min(dx ? w.w / 2 / Math.abs(dx) : Infinity, dy ? w.h / 2 / Math.abs(dy) : Infinity, 1);
+  return { x: c.x + dx * k, y: c.y + dy * k };
+}
+function inkPath(p: number[]): string {
+  if (p.length < 4) return p.length === 2 ? `M${p[0]} ${p[1]}l0.01 0` : "";
+  let d = `M${p[0]} ${p[1]}`;
+  for (let i = 2; i < p.length - 2; i += 2) d += `Q${p[i]} ${p[i + 1]} ${(p[i]! + p[i + 2]!) / 2} ${(p[i + 1]! + p[i + 3]!) / 2}`;
+  return `${d}L${p[p.length - 2]} ${p[p.length - 1]}`;
+}
+
+// ---- the page ----
+
+const CSS = `
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#0f172a;background:#f5f4f0;line-height:1.5}
+header.site{padding:24px 16px 8px;max-width:1200px;margin:0 auto}header.site h1{margin:0;font-size:28px}
+nav.toc{max-width:1200px;margin:0 auto;padding:0 16px 8px;display:flex;flex-wrap:wrap;gap:8px}nav.toc a{color:#2563eb;text-decoration:none;font-size:14px;padding:2px 8px;border-radius:999px;background:#fff}
+section{max-width:1200px;margin:16px auto 40px;padding:0 16px}section>h2{font-size:20px;margin:8px 0}
+.fit{width:100%;overflow-x:auto}.stage{position:relative;transform-origin:0 0;background:rgba(255,255,255,.55);border-radius:12px}
+.w{position:absolute;overflow:hidden}
+.sticky{padding:12px;box-shadow:0 1px 1px rgba(0,0,0,.08),0 6px 12px -6px rgba(0,0,0,.25);white-space:pre-wrap;word-break:break-word}
+.text{white-space:pre-wrap;word-break:break-word}.rich{white-space:normal}.rich h1,.rich h2,.rich h3{margin:.2em 0}.rich p{margin:.3em 0}.rich ul,.rich ol{margin:.3em 0;padding-left:1.4em}
+.shape{border:2px solid;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;white-space:pre-wrap}.shape-ellipse{border-radius:50%}.shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none}
+.img{width:100%;height:100%;object-fit:contain}
+a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;padding:0 12px;text-align:center}
+.inner-frame{border:1px dashed #94a3b8;border-radius:8px;background:rgba(0,0,0,.03)}.inner-frame>span{position:absolute;top:-1.6em;left:0;font-size:13px;color:#475569}
+.live{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:10px 12px;font-size:14px;overflow:auto}.live h4{margin:0 0 6px}.live ul{margin:0;padding-left:1.2em}.muted{color:#64748b}
+.card{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;display:flex;flex-direction:column;gap:4px;color:inherit;text-decoration:none}
+iframe{border:0;width:100%;height:100%;border-radius:12px}
+svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+footer{text-align:center;color:#64748b;font-size:12px;padding:24px}`;
+
+const FIT_JS = `(function(){function fit(){document.querySelectorAll('.fit').forEach(function(f){var s=f.firstElementChild,w=+s.dataset.w,h=+s.dataset.h,k=Math.min(1,f.clientWidth/w);s.style.transform='scale('+k+')';f.style.height=(h*k)+'px';f.style.overflow='hidden'})}addEventListener('resize',fit);fit()})();`;
+
+export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; images: string[] } {
+  const ymap = getWidgetsMap(doc);
+  const all = new Map<string, WidgetData>();
+  const rich = new Map<string, Y.XmlFragment>();
+  ymap.forEach((m, id) => {
+    if (!(m instanceof Y.Map)) return;
+    try {
+      all.set(id, widgetToJSON(id, m));
+      const r = m.get("rich");
+      if (r instanceof Y.XmlFragment) rich.set(id, r);
+    } catch {
+      /* skip anything unreadable */
+    }
+  });
+  const images = new Set<string>();
+  const frames = orderFrames([...all.values()].filter((w) => w.type === "frame"));
+  const area = (w: WidgetData) => w.w * w.h;
+  // each widget belongs to the smallest frame its centre is in
+  const owner = new Map<string, string>();
+  for (const w of all.values()) {
+    if (w.type === "connector") continue;
+    const c = center(w);
+    const f = frames.filter((f) => f.id !== w.id && c.x >= f.x && c.y >= f.y && c.x <= f.x + f.w && c.y <= f.y + f.h && area(f) > area(w)).sort((a, b) => area(a) - area(b))[0];
+    if (f) owner.set(w.id, f.id);
+  }
+  const topFrames = frames.filter((f) => !owner.has(f.id));
+  const sectionOf = (id: string): string | null => {
+    let cur: string | undefined = id;
+    let last: string | null = null;
+    while (cur) {
+      if (frames.some((f) => f.id === cur)) last = cur;
+      cur = owner.get(cur);
+    }
+    return last;
+  };
+  const anchor = (frameId: string | null) => (frameId ? `#s-${esc(frameId)}` : "#");
+  const jumpHref = (a: JumpTarget): string | null => {
+    if (a.kind === "openUrl") return safeHref(a.url);
+    if (a.kind === "jumpToWidget") return all.has(a.widgetId) ? anchor(sectionOf(a.widgetId) ?? null) : null;
+    const f = topFrames.find((f) => a.x >= f.x && a.y >= f.y && a.x <= f.x + f.w && a.y <= f.y + f.h);
+    return f ? anchor(f.id) : null;
+  };
+
+  const widgetHtml = (w: WidgetData, ox: number, oy: number): string => {
+    const box = `left:${px(w.x - ox)};top:${px(w.y - oy)};width:${px(w.w)};height:${px(w.h)}${w.rotation ? `;transform:rotate(${num(w.rotation, 0, -360, 360)}deg)` : ""}`;
+    const fs = num(w.style.fontSize, w.type === "text" ? 18 : 16, 6, 200);
+    switch (w.type) {
+      case "sticky":
+        return `<div class="w sticky" style="${box};background:${color(w.style.fill, "#fde68a")};font-size:${fs}px">${esc(w.text)}</div>`;
+      case "text": {
+        const r = rich.get(w.id);
+        return r ? `<div class="w rich" style="${box};font-size:${fs}px">${richToHtml(r)}</div>` : `<div class="w text" style="${box};font-size:${fs}px">${esc(w.text)}</div>`;
+      }
+      case "shape": {
+        const shape = ["rect", "ellipse", "diamond"].includes(String(w.props.shape)) ? String(w.props.shape) : "rect";
+        return `<div class="w shape shape-${shape}" style="${box};background:${color(w.style.fill, "#bfdbfe")};border-color:${color(w.style.stroke, "#334155")};font-size:${fs}px">${esc(w.text)}</div>`;
+      }
+      case "image": {
+        const src = String(w.props.src ?? "");
+        const path = /^\/assets\/[0-9a-f]{64}$/.test(src) ? o.imagePath(src) : /^https?:\/\//i.test(src) ? src : null;
+        if (!path) return "";
+        if (path !== src) images.add(src);
+        return `<div class="w" style="${box}"><img class="img" src="${esc(path)}" alt="${esc(w.props.alt)}" loading="lazy"></div>`;
+      }
+      case "button": {
+        const href = jumpHref(w.props.action as JumpTarget);
+        const ext = (w.props.action as JumpTarget | undefined)?.kind === "openUrl";
+        return `<a class="w btn" style="${box}" href="${esc(href ?? "#")}"${ext ? ' rel="noopener noreferrer nofollow" target="_blank"' : ""}>${esc(w.props.label || "ボタン")}</a>`;
+      }
+      case "frame":
+        return `<div class="w inner-frame" style="${box};overflow:visible"><span>${esc(w.props.title)}</span></div>`;
+      case "ink": {
+        const pts = (Array.isArray(w.props.points) ? w.props.points : []).filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+        return `<svg class="w" style="${box};overflow:visible" viewBox="0 0 ${w.w} ${w.h}"><path d="${inkPath(pts)}" fill="none" stroke="${color(w.props.color, "#111")}" stroke-width="${num(w.props.width, 3, 0.5, 200)}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      }
+      case "chat":
+        return `<div class="w live" style="${box}"><h4>${esc(w.props.title || "チャット")}</h4><p class="muted">チャットは元のボードで参加できます。</p></div>`;
+      case "calendar": {
+        const evs = o.events?.get(w.id) ?? [];
+        const when = (e: StaticEvent) =>
+          e.allDay ? e.startsAt.toISOString().slice(0, 10) : `${e.startsAt.toISOString().slice(0, 16).replace("T", " ")} (UTC)`;
+        const list = evs.length ? `<ul>${evs.map((e) => `<li>${esc(when(e))} ${esc(e.title)}</li>`).join("")}</ul>` : `<p class="muted">予定はありません。</p>`;
+        return `<div class="w live" style="${box}"><h4>${esc(w.props.title || "カレンダー")}</h4>${list}</div>`;
+      }
+      case "embed": {
+        const url = String(w.props.url ?? "");
+        if (!url) return "";
+        const frame = w.props.mode === "frame" ? embedFrameUrl(url, o.embedHosts ?? []) : null;
+        if (frame)
+          return `<div class="w" style="${box}"><iframe src="${esc(frame)}" title="${esc(url)}" loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" allow="fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
+        const href = safeHref(url);
+        return href ? `<a class="w card" style="${box}" href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank"><strong>${esc(new URL(href).hostname)}</strong><span class="muted">${esc(href)}</span></a>` : "";
+      }
+      default:
+        return "";
+    }
+  };
+
+  const connectorsIn = (ids: Set<string>, ox: number, oy: number) => {
+    const lines: string[] = [];
+    for (const c of all.values()) {
+      if (c.type !== "connector") continue;
+      const from = c.props.from as ConnectorEnd;
+      const to = c.props.to as ConnectorEnd;
+      if (!(from?.id && ids.has(from.id)) && !(to?.id && ids.has(to.id))) continue;
+      const fw = from.id ? all.get(from.id) : undefined;
+      const tw = to.id ? all.get(to.id) : undefined;
+      const a = fw ? exitPoint(fw, tw ? center(tw) : to) : from;
+      const b = tw ? exitPoint(tw, fw ? center(fw) : from) : to;
+      const arrow = String(c.props.arrow);
+      lines.push(
+        `<line x1="${a.x - ox}" y1="${a.y - oy}" x2="${b.x - ox}" y2="${b.y - oy}" stroke="${color(c.props.color, "#334155")}" stroke-width="${num(c.props.width, 2, 0.5, 40)}"${arrow !== "none" ? ' marker-end="url(#ah)"' : ""}${arrow === "both" ? ' marker-start="url(#ah)"' : ""}/>`,
+      );
+    }
+    return lines.length
+      ? `<svg class="lines" width="1" height="1"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>${lines.join("")}</svg>`
+      : "";
+  };
+
+  const stage = (members: WidgetData[], x: number, y: number, w: number, h: number) => {
+    const ids = new Set(members.map((m) => m.id));
+    const sorted = [...members].sort((a, b) => (a.z < b.z ? -1 : 1));
+    return `<div class="fit"><div class="stage" data-w="${Math.ceil(w)}" data-h="${Math.ceil(h)}" style="width:${px(w)};height:${px(h)}">${sorted.map((m) => widgetHtml(m, x, y)).join("")}${connectorsIn(ids, x, y)}</div></div>`;
+  };
+
+  const descendants = (frameId: string) => [...all.values()].filter((w) => w.type !== "connector" && w.id !== frameId && sectionOf(w.id) === frameId);
+  const sections = topFrames.map(
+    (f) => `<section id="s-${esc(f.id)}"><h2>${esc(f.props.title || "無題")}</h2>${stage(descendants(f.id), f.x, f.y, f.w, f.h)}</section>`,
+  );
+  const loose = [...all.values()].filter((w) => w.type !== "connector" && w.type !== "frame" && !owner.has(w.id));
+  if (loose.length) {
+    const x = Math.min(...loose.map((w) => w.x)) - 20;
+    const y = Math.min(...loose.map((w) => w.y)) - 20;
+    const r = Math.max(...loose.map((w) => w.x + w.w)) + 20;
+    const b = Math.max(...loose.map((w) => w.y + w.h)) + 20;
+    sections.push(`<section id="s-rest">${topFrames.length ? "<h2>その他</h2>" : ""}${stage(loose, x, y, r - x, b - y)}</section>`);
+  }
+  const toc =
+    topFrames.length > 1 ? `<nav class="toc">${topFrames.map((f) => `<a href="#s-${esc(f.id)}">${esc(f.props.title || "無題")}</a>`).join("")}</nav>` : "";
+
+  const html = `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(o.title)}</title>
+${o.description ? `<meta name="description" content="${esc(o.description)}">` : ""}
+<meta property="og:title" content="${esc(o.title)}">
+<style>${CSS}</style>
+</head>
+<body>
+<header class="site"><h1>${esc(o.title)}</h1></header>
+${toc}
+${sections.join("\n")}
+<footer>Hiroba から書き出し${o.generatedAt ? ` (${esc(o.generatedAt)})` : ""}</footer>
+<script>${FIT_JS}</script>
+</body>
+</html>
+`;
+  return { html, images: [...images] };
+}

@@ -201,6 +201,30 @@ await V.locator(".w-sticky", { hasText: "第2報" }).waitFor();
 await shot(V, "m4-4-published");
 ok("in draft mode visitors see the published version until the editor publishes");
 
+// ---- static site export: download, unpack, open the page offline ----
+await O.goto(`${URL}/boards`);
+await O.getByRole("button", { name: "新しいボード" }).click();
+await O.getByRole("dialog", { name: "新しいボード" }).getByRole("button", { name: /イベント告知サイト/ }).click();
+await O.waitForURL(/\/b\//);
+await O.waitForSelector(".status-synced");
+await O.getByRole("button", { name: "管理" }).click();
+await O.getByRole("tab", { name: "複製・書き出し" }).click();
+const [site] = await Promise.all([O.waitForEvent("download"), O.getByRole("link", { name: "静的サイトとして書き出す (.zip)" }).click()]);
+const { unzipSync } = require("fflate");
+const { readFileSync, writeFileSync, mkdtempSync, mkdirSync: mk } = require("node:fs");
+const dir = mkdtempSync(`${require("node:os").tmpdir()}/hiroba-site-`);
+for (const [name, data] of Object.entries(unzipSync(readFileSync(await site.path())))) {
+  mk(require("node:path").dirname(`${dir}/${name}`), { recursive: true });
+  writeFileSync(`${dir}/${name}`, data);
+}
+const S = (await context("static", { viewport: { width: 900, height: 900 } })).page;
+await S.goto(`file://${dir}/index.html`);
+await S.getByRole("heading", { name: "イベント名" }).waitFor();
+await S.getByRole("link", { name: "詳細を見る" }).click();
+await S.waitForFunction(() => location.hash.startsWith("#s-"));
+await shot(S, "m4-5-static");
+ok("the board exports as a static site that works offline, with jump buttons as links");
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;
