@@ -360,4 +360,14 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE boards ADD COLUMN published_by text REFERENCES users(id) ON DELETE SET NULL;
     `,
   },
+  {
+    id: "0010_google_watch",
+    sql: `
+      -- Google Calendar push notifications (events.watch): one channel per Google link (M5)
+      ALTER TABLE calendar_links ADD COLUMN watch_channel_id text UNIQUE;
+      ALTER TABLE calendar_links ADD COLUMN watch_resource_id text;
+      ALTER TABLE calendar_links ADD COLUMN watch_token_hash text;
+      ALTER TABLE calendar_links ADD COLUMN watch_expires_at timestamptz;
+    `,
+  },
 ];

@@ -129,6 +129,26 @@ export class GoogleProvider implements Provider {
     return r.json;
   }
 
+  /** Ask Google to POST to `address` when events change (push notifications). */
+  async watch(calendarId: string, channelId: string, address: string, token: string, ttlSeconds: number) {
+    const j = this.ok(
+      await this.call<{ resourceId: string; expiration?: string }>("POST", `/calendars/${encodeURIComponent(calendarId)}/events/watch`, {
+        id: channelId,
+        type: "web_hook",
+        address,
+        token,
+        params: { ttl: String(ttlSeconds) },
+      }),
+      "watch",
+    );
+    return { resourceId: j.resourceId, expiresAt: new Date(j.expiration ? Number(j.expiration) : Date.now() + ttlSeconds * 1000) };
+  }
+
+  async stopChannel(channelId: string, resourceId: string) {
+    const r = await this.call("POST", "/channels/stop", { id: channelId, resourceId });
+    if (r.status !== 404) this.ok(r, "stop channel");
+  }
+
   async calendars(): Promise<RemoteCalendar[]> {
     const j = this.ok(await this.call<{ items?: { id: string; summary: string; summaryOverride?: string; accessRole: string; primary?: boolean }[] }>("GET", "/users/me/calendarList?minAccessRole=reader"), "calendar list");
     return (j.items ?? []).map((c) => ({ id: c.primary ? "primary" : c.id, name: c.summaryOverride ?? c.summary, readOnly: c.accessRole === "reader" || c.accessRole === "freeBusyReader" }));

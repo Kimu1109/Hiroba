@@ -51,6 +51,8 @@ export interface Config {
   calendarPollMs?: number;
   /** wait before pushing board edits (ms); -1 = only when asked */
   calendarPushDelayMs?: number;
+  /** ask Google for push notifications (needs a public https PUBLIC_URL; tests turn it on by hand) */
+  googleWebhooks?: boolean;
 }
 
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));

@@ -147,6 +147,18 @@ export function calendarLinkRoutes(app: FastifyInstance, db: Db, cal: CalendarSy
     }
   });
 
+  /**
+   * Google push notifications (events.watch). Google sends no body and no CSRF
+   * header; the channel token (checked against its hash) is what proves the
+   * call is genuine. Always 200, so Google does not retry into a storm.
+   */
+  app.post("/api/calendar/google/notify", async (req, reply) => {
+    const h = (n: string) => String(req.headers[n] ?? "").slice(0, 300);
+    const channel = h("x-goog-channel-id");
+    if (channel) await cal.notified(channel, h("x-goog-channel-token"), h("x-goog-resource-state")).catch(() => false);
+    return reply.code(200).send();
+  });
+
   // ---- CalDAV (iCloud and others) ----
 
   /** Log in and list the account's calendars, so the person can pick one. */
@@ -219,6 +231,7 @@ export function calendarLinkRoutes(app: FastifyInstance, db: Db, cal: CalendarSy
     const a = await editor(id, user.id);
     const l = await link(id, calId, linkId);
     if (l.account_user_id !== user.id && a.role !== "owner") fail(403, "forbidden", "連携を解除できるのは接続した人とボードのオーナーです");
+    await cal.unwatch(l).catch(() => {});
     await db.tx(async (q) => {
       await q.query("DELETE FROM calendar_events WHERE link_id = $1 AND recurring", [l.id]);
       await q.query("UPDATE calendar_events SET link_id = NULL, external_id = NULL, external_etag = NULL, external_updated_at = NULL, dirty = false WHERE link_id = $1", [l.id]);

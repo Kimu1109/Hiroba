@@ -33,6 +33,9 @@ export class FakeGoogle {
   refreshTokenValid = true;
   accessTokens = new Set<string>();
   requests: string[] = [];
+  /** push notification channels Google would call */
+  channels = new Map<string, { address: string; token: string; resourceId: string }>();
+  stopped: string[] = [];
   private n = 0;
 
   async start() {
@@ -56,6 +59,17 @@ export class FakeGoogle {
       if (!u.pathname.startsWith("/api/")) return json({}, 404);
       if (!this.accessTokens.has((req.headers.authorization ?? "").replace(/^Bearer /, ""))) return json({ error: { code: 401 } }, 401);
       const path = u.pathname.slice(4);
+      if (path === "/calendars/primary/events/watch" && req.method === "POST") {
+        const b = JSON.parse(await body(req));
+        this.channels.set(b.id, { address: b.address, token: b.token, resourceId: `res-${b.id}` });
+        return json({ kind: "api#channel", id: b.id, resourceId: `res-${b.id}`, expiration: String(Date.now() + Number(b.params?.ttl ?? 3600) * 1000) });
+      }
+      if (path === "/channels/stop" && req.method === "POST") {
+        const b = JSON.parse(await body(req));
+        this.stopped.push(b.id);
+        this.channels.delete(b.id);
+        return res.writeHead(204).end();
+      }
       if (path === "/users/me/calendarList") return json({ items: [{ id: "me@example.com", summary: "私の予定", accessRole: "owner", primary: true }, { id: "holidays", summary: "祝日", accessRole: "reader" }] });
       if (path === "/calendars/primary") return json({ id: "me@example.com", summary: "私の予定" });
       if (path === "/calendars/primary/events" && req.method === "GET") {

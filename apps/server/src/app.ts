@@ -83,7 +83,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   // CSRF: state-changing API calls must carry a custom header, which a
   // cross-site form or <img> cannot send (and cross-origin fetch would need CORS).
   app.addHook("preHandler", async (req) => {
-    if (req.url.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-hiroba"] !== "1") {
+    // (Google's push notifications cannot send our header: they carry a secret channel token instead)
+    if (req.url.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-hiroba"] !== "1" && req.url !== "/api/calendar/google/notify") {
       throw new HttpError(403, "csrf", "missing X-Hiroba header");
     }
   });

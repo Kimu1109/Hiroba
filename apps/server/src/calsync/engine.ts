@@ -14,7 +14,9 @@
  * A link whose owner can no longer edit the board, or whose credentials were
  * refused, stops (status "disconnected" / "error") and the widget says so.
  */
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
+import { sha256 } from "../ids.ts";
 import type { Secrets } from "../secrets.ts";
 import type { Config } from "../config.ts";
 import { atLeast, boardAccess } from "../access.ts";
@@ -26,6 +28,11 @@ import { RemoteAuthError, RemoteConflict, type EventFields, type Provider, type 
 export const WINDOW_BACK_DAYS = 30;
 export const WINDOW_AHEAD_DAYS = 365;
 const PULL_EVERY_MS = 5 * 60_000;
+/** with push notifications working, polling is only a safety net */
+const PULL_EVERY_WATCHED_MS = 30 * 60_000;
+/** Google keeps a channel for at most about a week; renew a day before it ends */
+const WATCH_TTL_S = 7 * 86400;
+const WATCH_RENEW_MS = 86400_000;
 
 export interface LinkRow {
   id: string;
@@ -77,6 +84,7 @@ export class CalendarSync {
   private again = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private pending = new Map<string, NodeJS.Timeout>();
+  private pendingPull = new Map<string, NodeJS.Timeout>();
   readonly google: GoogleApp | null;
 
   constructor(
@@ -96,8 +104,9 @@ export class CalendarSync {
 
   async stop() {
     if (this.timer) clearInterval(this.timer);
-    for (const t of this.pending.values()) clearTimeout(t);
+    for (const t of [...this.pending.values(), ...this.pendingPull.values()]) clearTimeout(t);
     this.pending.clear();
+    this.pendingPull.clear();
     await Promise.allSettled([...this.running.values()]);
   }
 
@@ -156,8 +165,10 @@ export class CalendarSync {
     const due = await this.db
       .query<{ id: string }>(
         `SELECT id FROM calendar_links WHERE status <> 'disconnected'
-           AND (last_synced_at IS NULL OR last_synced_at < now() - make_interval(secs => $1)) ORDER BY last_synced_at NULLS FIRST LIMIT 20`,
-        [PULL_EVERY_MS / 1000],
+           AND (last_synced_at IS NULL OR last_synced_at < now() - make_interval(secs => CASE WHEN watch_expires_at > now() THEN $2 ELSE $1 END)
+                OR (watch_expires_at IS NOT NULL AND watch_expires_at < now() + make_interval(secs => $3)))
+         ORDER BY last_synced_at NULLS FIRST LIMIT 20`,
+        [PULL_EVERY_MS / 1000, PULL_EVERY_WATCHED_MS / 1000, WATCH_RENEW_MS / 1000],
       )
       .catch(() => []);
     for (const { id } of due) await this.run(id).catch(() => {});
@@ -183,6 +194,7 @@ export class CalendarSync {
       const p = this.provider(link);
       await this.push(link, p, result);
       if (pull) await this.pull(link, p, result);
+      if (pull && p instanceof GoogleProvider) await this.ensureWatch(link, p).catch(() => {}); // polling still covers us
       await this.db.query("UPDATE calendar_links SET status = 'ok', error = NULL" + (pull ? ", last_synced_at = now()" : "") + " WHERE id = $1", [link.id]);
     } catch (e) {
       const auth = e instanceof RemoteAuthError;
@@ -193,6 +205,60 @@ export class CalendarSync {
     }
     if (result.pushed || result.pulled || result.removed || result.conflicts || link.status !== "ok") this.changed(link.board_id, link.calendar_id);
     return result;
+  }
+
+  // ---- Google push notifications ----
+
+  private get webhookAddress() {
+    const on = this.config.googleWebhooks ?? this.config.publicUrl.startsWith("https://");
+    return on ? `${this.config.publicUrl}/api/calendar/google/notify` : null;
+  }
+
+  /** Make sure Google will tell us about changes to this link's calendar, renewing the channel before it ends. */
+  private async ensureWatch(link: LinkRow, p: GoogleProvider) {
+    const address = this.webhookAddress;
+    if (!address) return;
+    const expires = link.watch_expires_at as Date | null;
+    if (link.watch_channel_id && expires && expires.getTime() - Date.now() > WATCH_RENEW_MS) return;
+    const channelId = randomUUID();
+    const token = randomBytes(24).toString("base64url");
+    const w = await p.watch(link.remote_id, channelId, address, token, WATCH_TTL_S);
+    const old = { id: link.watch_channel_id as string | null, resource: link.watch_resource_id as string | null };
+    await this.db.query(
+      "UPDATE calendar_links SET watch_channel_id = $2, watch_resource_id = $3, watch_token_hash = $4, watch_expires_at = $5 WHERE id = $1",
+      [link.id, channelId, w.resourceId, sha256(token), w.expiresAt],
+    );
+    if (old.id && old.resource) await p.stopChannel(old.id, old.resource).catch(() => {});
+  }
+
+  /**
+   * A notification from Google. Returns false when it is not for a channel of ours
+   * (or the token does not match): nothing happens then.
+   */
+  async notified(channelId: string, token: string, state: string): Promise<boolean> {
+    const link = await this.db.one<LinkRow>("SELECT * FROM calendar_links WHERE watch_channel_id = $1", [channelId]);
+    if (!link || !link.watch_token_hash) return false;
+    const a = Buffer.from(sha256(token));
+    const b = Buffer.from(link.watch_token_hash as string);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+    if (state === "sync") return true; // "channel created": nothing changed yet
+    // a burst of notifications becomes one pull
+    if (!this.pendingPull.has(link.id)) {
+      const t = setTimeout(() => {
+        this.pendingPull.delete(link.id);
+        void this.run(link.id).catch(() => {});
+      }, this.config.calendarPushDelayMs !== undefined && this.config.calendarPushDelayMs < 0 ? 0 : 1000);
+      t.unref();
+      this.pendingPull.set(link.id, t);
+    }
+    return true;
+  }
+
+  /** Stop Google's notifications for a link that goes away. */
+  async unwatch(link: LinkRow) {
+    if (link.provider !== "google" || !link.watch_channel_id || !link.watch_resource_id) return;
+    const p = this.provider(link);
+    if (p instanceof GoogleProvider) await p.stopChannel(link.watch_channel_id as string, link.watch_resource_id as string).catch(() => {});
   }
 
   private async setStatus(id: string, status: LinkRow["status"], error: string | null, touched = true) {
