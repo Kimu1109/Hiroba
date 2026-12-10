@@ -1,0 +1,97 @@
+/** Typed client for the Hiroba REST API. */
+export type BoardRole = "owner" | "editor" | "viewer";
+
+export interface User {
+  id: string;
+  email: string;
+  displayName: string;
+  isAdmin: boolean;
+}
+
+export interface ServerConfig {
+  allowSignup: boolean;
+  needsSetup: boolean;
+  assetsUrl: string;
+  maxUploadMb: number;
+}
+
+export interface Board {
+  id: string;
+  title: string;
+  visibility: "private" | "link";
+  ownerId: string;
+  role: BoardRole;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Member {
+  id: string;
+  displayName: string;
+  role: BoardRole;
+  email?: string;
+}
+
+export interface Invite {
+  id: string;
+  role: "editor" | "viewer";
+  createdAt?: string;
+  url?: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const isForm = body instanceof FormData;
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: {
+      ...(method !== "GET" ? { "X-Hiroba": "1" } : {}), // CSRF guard on the server
+      ...(body !== undefined && !isForm ? { "Content-Type": "application/json" } : {}),
+    },
+    body: isForm ? body : body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, json.error ?? "error", json.message ?? `HTTP ${res.status}`);
+  return json as T;
+}
+
+export const api = {
+  me: () => call<{ user: User | null; config: ServerConfig }>("GET", "/api/me"),
+  signup: (b: { email: string; password: string; displayName: string }) => call<{ user: User }>("POST", "/api/auth/signup", b),
+  login: (b: { email: string; password: string }) => call<{ user: User }>("POST", "/api/auth/login", b),
+  logout: () => call("POST", "/api/auth/logout"),
+
+  boards: () => call<{ boards: Board[] }>("GET", "/api/boards"),
+  createBoard: (title: string) => call<{ board: Board }>("POST", "/api/boards", { title }),
+  board: (id: string) => call<{ board: Board }>("GET", `/api/boards/${id}`),
+  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"] }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
+  deleteBoard: (id: string) => call("DELETE", `/api/boards/${id}`),
+
+  members: (id: string) => call<{ members: Member[] }>("GET", `/api/boards/${id}/members`),
+  setMemberRole: (id: string, userId: string, role: "editor" | "viewer") => call("PATCH", `/api/boards/${id}/members/${userId}`, { role }),
+  removeMember: (id: string, userId: string) => call("DELETE", `/api/boards/${id}/members/${userId}`),
+
+  invites: (id: string) => call<{ invites: Invite[] }>("GET", `/api/boards/${id}/invites`),
+  createInvite: (id: string, role: "editor" | "viewer") => call<{ invite: Invite }>("POST", `/api/boards/${id}/invites`, { role }),
+  revokeInvite: (id: string, inviteId: string) => call("DELETE", `/api/boards/${id}/invites/${inviteId}`),
+  invite: (token: string) => call<{ invite: { boardId: string; boardTitle: string; role: string } }>("GET", `/api/invites/${token}`),
+  acceptInvite: (token: string) => call<{ boardId: string }>("POST", `/api/invites/${token}/accept`),
+
+  upload: (boardId: string, file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ asset: { hash: string; width: number; height: number; src: string } }>("POST", `/api/assets?board=${encodeURIComponent(boardId)}`, f);
+  },
+};
+
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

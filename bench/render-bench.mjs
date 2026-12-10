@@ -4,7 +4,7 @@
  * Opens the built web app in local mode with a generated board, runs each
  * scenario from apps/web/src/scenarios.ts and prints frame statistics.
  *
- *   npm run build -w @hiroba/web && npx vite preview (apps/web, port 4173)
+ *   npm run build -w @hiroba/web && npm start (serves the built app), or npx vite preview in apps/web
  *   node bench/render-bench.mjs [--n 5000] [--url http://localhost:4173] [--out bench/results/render.json]
  *
  * Profiles: desktop 1280x800; "phone" = Pixel 7 emulation + 4x CPU slowdown.
@@ -44,7 +44,7 @@ for (const cfg of CONFIGS) {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   }
   const t0 = Date.now();
-  await page.goto(`${URL}/?bench=${N}&lodz=${cfg.lodz}&user=bench`);
+  await page.goto(`${URL}/bench?n=${N}&lodz=${cfg.lodz}`);
   await page.waitForFunction((n) => window.__hiroba && window.__hiroba.ready() >= n, N, { timeout: 120_000 });
   const loadMs = Date.now() - t0;
   for (const name of SCENARIOS) {

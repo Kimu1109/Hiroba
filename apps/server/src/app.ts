@@ -115,7 +115,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: false, index: false });
   }
   app.setNotFoundHandler((req, reply) => {
-    const isApp = req.method === "GET" && !/^\/(api|assets|sync|healthz)(\/|$)/.test(req.url);
+    const isApp = (req.method === "GET" || req.method === "HEAD") && !/^\/(api|assets|sync|healthz)(\/|$)/.test(req.url);
     if (dist && isApp) return reply.header("Cache-Control", "no-cache").sendFile("index.html");
     return reply.code(404).send({ error: "not_found" });
   });

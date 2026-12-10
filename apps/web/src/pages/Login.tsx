@@ -1,0 +1,81 @@
+import { useState } from "react";
+import { api, errorMessage } from "../api.ts";
+import { useAuth } from "../auth.tsx";
+import { linkProps, navigate } from "../router.ts";
+
+/** Login and signup. `next` is where to go afterwards (e.g. an invite link). */
+export function LoginPage({ mode }: { mode: "login" | "signup" }) {
+  const { config, setUser, refresh } = useAuth();
+  const next = new URLSearchParams(location.search).get("next");
+  const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/boards";
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const setup = !!config?.needsSetup;
+  const signup = mode === "signup" || setup;
+  const q = next ? `?next=${encodeURIComponent(next)}` : "";
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = signup ? await api.signup({ email, password, displayName: name }) : await api.login({ email, password });
+      setUser(r.user);
+      await refresh();
+      navigate(target, { replace: true });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth-page">
+      <form className="card auth-card" onSubmit={submit}>
+        <h1 className="brand-lg">Hiroba</h1>
+        {setup ? (
+          <p className="muted">ようこそ。最初に管理者アカウントを作成してください。</p>
+        ) : (
+          <p className="muted">{signup ? "アカウントを作成" : "ログイン"}</p>
+        )}
+        {signup && (
+          <label>
+            表示名
+            <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} autoComplete="nickname" />
+          </label>
+        )}
+        <label>
+          メールアドレス
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
+        </label>
+        <label>
+          パスワード{signup && <span className="muted"> (8文字以上)</span>}
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={signup ? 8 : 1}
+            autoComplete={signup ? "new-password" : "current-password"}
+          />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="primary" disabled={busy}>
+          {busy ? "…" : signup ? "作成してはじめる" : "ログイン"}
+        </button>
+        {!setup &&
+          (signup ? (
+            <a className="small" {...linkProps(`/login${q}`)}>アカウントをお持ちの方はログイン</a>
+          ) : config?.allowSignup ? (
+            <a className="small" {...linkProps(`/signup${q}`)}>アカウントを作成</a>
+          ) : (
+            <p className="small muted">アカウントは管理者に作成してもらってください。</p>
+          ))}
+      </form>
+    </main>
+  );
+}

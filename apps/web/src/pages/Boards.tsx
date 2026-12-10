@@ -1,0 +1,69 @@
+import { useEffect, useState } from "react";
+import { api, errorMessage, type Board } from "../api.ts";
+import { useAuth } from "../auth.tsx";
+import { linkProps, navigate } from "../router.ts";
+import { UserMenu } from "../components/UserMenu.tsx";
+
+const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者" } as const;
+
+export function BoardsPage() {
+  const { user } = useAuth();
+  const [boards, setBoards] = useState<Board[] | null>(null);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    api.boards().then((r) => setBoards(r.boards), (e) => setError(errorMessage(e)));
+  }, []);
+
+  const create = async () => {
+    setCreating(true);
+    try {
+      const { board } = await api.createBoard("無題のボード");
+      navigate(`/b/${board.id}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setCreating(false);
+    }
+  };
+
+  return (
+    <main className="page">
+      <header className="page-header">
+        <strong className="brand">Hiroba</strong>
+        <span className="spacer" />
+        {user && <UserMenu />}
+      </header>
+      <section className="page-body">
+        <div className="row-between">
+          <h1>ボード</h1>
+          <button className="primary" onClick={create} disabled={creating}>
+            ＋ 新しいボード
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        {boards === null ? (
+          <p className="muted">読み込み中…</p>
+        ) : boards.length === 0 ? (
+          <div className="empty">
+            <p>まだボードがありません。</p>
+            <p className="muted">「新しいボード」から作るか、招待リンクを開いて参加してください。</p>
+          </div>
+        ) : (
+          <ul className="board-grid">
+            {boards.map((b) => (
+              <li key={b.id}>
+                <a className="board-card" {...linkProps(`/b/${b.id}`)}>
+                  <span className="board-card-title">{b.title}</span>
+                  <span className="board-card-meta">
+                    {roleLabel[b.role]} · {b.visibility === "link" ? "リンク共有" : "非公開"} · {new Date(b.updatedAt).toLocaleDateString()}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </main>
+  );
+}

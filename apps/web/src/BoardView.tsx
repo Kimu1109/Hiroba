@@ -1,0 +1,508 @@
+/**
+ * One open board: canvas + toolbar + inspector + top bar.
+ * The board's role comes from the server (api.board); the server enforces it
+ * again on every write (BoardGuard), the UI only avoids offering what would be refused.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { JumpTarget, WidgetData } from "@hiroba/shared";
+import { BoardCanvas, type CanvasApi, type Tool } from "./Canvas.tsx";
+import { Camera } from "./camera.ts";
+import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
+import { seedBench } from "./bench.ts";
+import { runScenario } from "./scenarios.ts";
+import { api, errorMessage, type Board, type User } from "./api.ts";
+import { useAuth } from "./auth.tsx";
+import { linkProps } from "./router.ts";
+import { ShareDialog } from "./components/ShareDialog.tsx";
+import { UserMenu } from "./components/UserMenu.tsx";
+
+const q = new URLSearchParams(location.search);
+const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
+const SHOW_HUD = q.has("hud"); // performance overlay (always on in /bench)
+
+interface ToolDef {
+  t: Tool | "image";
+  label: string;
+  key: string;
+  icon: string;
+  /** shown directly in the phone toolbar; the rest go under "その他" */
+  phone?: boolean;
+}
+
+const TOOLS: ToolDef[] = [
+  { t: "select", label: "選択", key: "V", icon: "↖", phone: true },
+  { t: "hand", label: "手のひら", key: "H", icon: "✋" },
+  { t: "sticky", label: "付箋", key: "N", icon: "🗒", phone: true },
+  { t: "text", label: "テキスト", key: "T", icon: "T", phone: true },
+  { t: "shape", label: "図形", key: "R", icon: "▭" },
+  { t: "pen", label: "ペン", key: "P", icon: "✎", phone: true },
+  { t: "image", label: "画像", key: "I", icon: "🖼", phone: true },
+  { t: "button", label: "ボタン", key: "B", icon: "⌖" },
+  { t: "frame", label: "フレーム", key: "F", icon: "⬚" },
+];
+
+const SWATCHES = ["#fde68a", "#bbf7d0", "#bfdbfe", "#fecaca", "#e9d5ff", "#fed7aa", "#ffffff"];
+const COLORS = ["#e11d48", "#d97706", "#059669", "#0284c7", "#7c3aed", "#db2777", "#0d9488", "#4f46e5"];
+
+export interface BoardViewProps {
+  board: Board;
+  user: User | null;
+  /** Local-only board with generated content (performance bench). */
+  bench?: number;
+  onBoardChange(b: Board): void;
+  /** The server closed or refused the board; the page re-checks access. */
+  onAccessLost(reason: string): void;
+}
+
+export function BoardView({ board, user, bench, onBoardChange, onAccessLost }: BoardViewProps) {
+  const { config } = useAuth();
+  const userId = user?.id ?? "anonymous";
+  const [sessionKey, setSessionKey] = useState(0);
+  const [status, setStatus] = useState<SyncStatus>("connecting");
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const lostRef = useRef(onAccessLost);
+  lostRef.current = onAccessLost;
+
+  const session = useMemo<Session>(
+    () =>
+      openSession({
+        board: board.id,
+        userId,
+        serverUrl: bench ? null : syncUrl(),
+        seed: bench ? (doc) => seedBench(doc, bench, userId) : undefined,
+        onStatus: setStatus,
+        onRejected: (reason) => {
+          setToast({ text: `サーバーが変更を拒否しました: ${reason}。サーバーの状態から読み直します。`, error: true });
+          setTimeout(() => setSessionKey((k) => k + 1), 50);
+        },
+        onClosed: (reason) => lostRef.current(reason),
+        onAuthFailed: (reason) => lostRef.current(reason),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessionKey, board.id, userId, bench],
+  );
+  useEffect(() => () => session.destroy(), [session]);
+
+  useEffect(() => {
+    const name = user?.displayName ?? "ゲスト";
+    const color = COLORS[[...userId].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % COLORS.length];
+    session.provider?.awareness?.setLocalStateField("user", { name, color });
+  }, [session, user, userId]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.error ? 6000 : 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const store = session.store;
+  const storeVersion = useSyncExternalStore(
+    useCallback((cb) => store.subscribe(cb), [store]),
+    () => store.version,
+  );
+  const camera = useMemo(() => new Camera(), []);
+  const apiRef = useRef<CanvasApi | null>(null);
+  const [tool, setTool] = useState<Tool>("select");
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const canEdit = board.role === "owner" || board.role === "editor";
+  const [viewMode, setViewMode] = useState(!canEdit);
+  const [pickTarget, setPickTarget] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!canEdit) setViewMode(true);
+  }, [canEdit]);
+
+  // drop selected ids that no longer exist
+  useEffect(() => {
+    const live = [...selection].filter((id) => store.widgets.has(id));
+    if (live.length !== selection.size) setSelection(new Set(live));
+  }, [storeVersion, selection, store]);
+
+  // bench hook for Playwright
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__hiroba = {
+      ready: () => store.widgets.size,
+      run: (name: string, ms?: number) => runScenario(camera, store, name, ms, () => statsRef.current),
+      stats: () => statsRef.current,
+    };
+  }, [camera, store]);
+
+  useEffect(() => {
+    document.title = `${board.title} - Hiroba`;
+  }, [board.title]);
+
+  // ---- images ----
+  const insertImages = useCallback(
+    async (files: File[], at: { x: number; y: number }) => {
+      if (!canEdit || bench) return;
+      const max = (config?.maxUploadMb ?? 20) * 1024 * 1024;
+      let offset = 0;
+      for (const file of files) {
+        if (file.size > max) {
+          setToast({ text: `${file.name}: ${config?.maxUploadMb}MB を超える画像はアップロードできません`, error: true });
+          continue;
+        }
+        setToast({ text: `${file.name} をアップロード中…` });
+        try {
+          const { asset } = await api.upload(board.id, file);
+          // about 360 screen pixels on the long side at the current zoom
+          const long = Math.min(360 / camera.zoom, Math.max(asset.width, asset.height));
+          const k = long / Math.max(asset.width, asset.height);
+          const w = Math.max(20, Math.round(asset.width * k));
+          const h = Math.max(20, Math.round(asset.height * k));
+          const id = store.create({
+            type: "image",
+            x: Math.round(at.x - w / 2 + offset),
+            y: Math.round(at.y - h / 2 + offset),
+            w,
+            h,
+            props: { src: asset.src, alt: file.name.replace(/\.[^.]+$/, "").slice(0, 200) },
+          });
+          setSelection(new Set([id]));
+          offset += 24 / camera.zoom;
+          setToast(null);
+        } catch (e) {
+          setToast({ text: `${file.name}: ${errorMessage(e)}`, error: true });
+        }
+      }
+    },
+    [board.id, bench, camera, canEdit, config?.maxUploadMb, store],
+  );
+
+  const pickTool = (t: Tool | "image") => {
+    setMoreOpen(false);
+    if (t === "image") fileRef.current?.click();
+    else setTool(t);
+  };
+  // "I" opens the image picker like the other tool shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key.toLowerCase() === "i" && !e.ctrlKey && !e.metaKey && !e.altKey && canEdit && !viewMode) fileRef.current?.click();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canEdit, viewMode]);
+
+  const selected = [...selection].map((id) => store.widgets.get(id)).filter(Boolean) as WidgetData[];
+  const one = selected.length === 1 ? selected[0] : undefined;
+
+  const onPickTarget = (id: string) => {
+    if (one?.type === "button") store.update(one.id, { props: { ...one.props, action: { kind: "jumpToWidget", widgetId: id } } });
+    setPickTarget(false);
+  };
+
+  return (
+    <div className="app">
+      <BoardCanvas
+        key={sessionKey}
+        store={store}
+        camera={camera}
+        canEdit={canEdit}
+        viewMode={viewMode}
+        tool={tool}
+        setTool={setTool}
+        selection={selection}
+        setSelection={setSelection}
+        pickTarget={pickTarget}
+        onPickTarget={onPickTarget}
+        awareness={session.provider?.awareness ?? null}
+        lodZoom={LOD_ZOOM}
+        apiRef={apiRef}
+        onStats={setStats}
+        assetsUrl={config?.assetsUrl ?? ""}
+        onFiles={canEdit && !viewMode ? insertImages : undefined}
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (files.length) void insertImages(files, camera.center());
+        }}
+      />
+
+      <header className="topbar">
+        <a className="brand" {...linkProps(user ? "/boards" : "/")} title="ボード一覧">
+          Hiroba
+        </a>
+        <BoardTitle board={board} editable={canEdit && !bench} onChange={onBoardChange} />
+        <span className={`status status-${status}`}>{statusLabel(status)}</span>
+        <span className="spacer" />
+        {canEdit && (
+          <button className={`mode ${viewMode ? "on" : ""}`} onClick={() => setViewMode((v) => !v)} title="閲覧モードではボタンをクリックで実行できます">
+            {viewMode ? "閲覧" : "編集"}
+            <span className="long">モード</span>
+          </button>
+        )}
+        {!bench && user && (
+          <button className="share" onClick={() => setShareOpen(true)}>
+            共有
+          </button>
+        )}
+        {!bench && !user && (
+          <a className="button" {...linkProps(`/login?next=${encodeURIComponent(location.pathname)}`)}>
+            ログイン
+          </a>
+        )}
+        {user && <UserMenu />}
+      </header>
+
+      {canEdit && !viewMode && (
+        <nav className="toolbar" aria-label="ツール">
+          {TOOLS.map((x) => (
+            <button
+              key={x.t}
+              className={`${tool === x.t ? "on" : ""}${x.phone ? "" : " desktop-only"}`}
+              onClick={() => pickTool(x.t)}
+              title={`${x.label} (${x.key})`}
+            >
+              <span className="icon">{x.icon}</span>
+              <span className="label">{x.label}</span>
+            </button>
+          ))}
+          <button className={`phone-only${moreOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen}>
+            <span className="icon">⋯</span>
+            <span className="label">その他</span>
+          </button>
+          <span className="sep desktop-only" />
+          <button className="desktop-only" onClick={() => store.undo.undo()} title="元に戻す (Ctrl+Z)">
+            <span className="icon">↶</span>
+          </button>
+          <button className="desktop-only" onClick={() => store.undo.redo()} title="やり直す (Ctrl+Shift+Z)">
+            <span className="icon">↷</span>
+          </button>
+        </nav>
+      )}
+      {moreOpen && canEdit && !viewMode && (
+        <div className="more-sheet" role="menu">
+          {TOOLS.filter((x) => !x.phone).map((x) => (
+            <button key={x.t} className={tool === x.t ? "on" : ""} onClick={() => pickTool(x.t)} role="menuitem">
+              <span className="icon">{x.icon}</span> {x.label}
+            </button>
+          ))}
+          <button onClick={() => (store.undo.undo(), setMoreOpen(false))} role="menuitem">
+            <span className="icon">↶</span> 元に戻す
+          </button>
+          <button onClick={() => (store.undo.redo(), setMoreOpen(false))} role="menuitem">
+            <span className="icon">↷</span> やり直す
+          </button>
+        </div>
+      )}
+
+      <div className="zoombar">
+        <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8)} aria-label="縮小">
+          −
+        </button>
+        <button onClick={() => apiRef.current?.fitAll()} title="全体表示 (1)">
+          全体
+        </button>
+        <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 1.25)} aria-label="拡大">
+          ＋
+        </button>
+      </div>
+
+      {selected.length > 0 && canEdit && !viewMode && (
+        <aside className="inspector">
+          <div className="row">
+            <span className="muted">{selected.length === 1 ? typeLabel(one!.type) : `${selected.length} 個選択`}</span>
+          </div>
+          {selected.some((w) => ["sticky", "shape", "frame"].includes(w.type)) && (
+            <div className="row swatches">
+              {SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  style={{ background: c }}
+                  aria-label={c}
+                  onClick={() => store.updateMany(selected.filter((w) => !w.locked).map((w) => [w.id, { style: { ...w.style, fill: c } }]))}
+                />
+              ))}
+            </div>
+          )}
+          {one?.type === "shape" && (
+            <div className="row">
+              {(["rect", "ellipse", "diamond"] as const).map((sh) => (
+                <button key={sh} className={one.props.shape === sh ? "on" : ""} onClick={() => store.update(one.id, { props: { ...one.props, shape: sh } })}>
+                  {{ rect: "四角", ellipse: "楕円", diamond: "ひし形" }[sh]}
+                </button>
+              ))}
+            </div>
+          )}
+          {one?.type === "frame" && (
+            <label className="row">
+              タイトル
+              <input value={String(one.props.title ?? "")} onChange={(e) => store.update(one.id, { props: { ...one.props, title: e.target.value } })} />
+            </label>
+          )}
+          {one?.type === "image" && (
+            <label className="row">
+              代替テキスト
+              <input value={String(one.props.alt ?? "")} maxLength={500} onChange={(e) => store.update(one.id, { props: { ...one.props, alt: e.target.value } })} />
+            </label>
+          )}
+          {one?.type === "button" && (
+            <ButtonEditor w={one} store={store} camera={camera} picking={pickTarget} setPicking={setPickTarget} run={(a) => apiRef.current?.runAction(a)} />
+          )}
+          <div className="row">
+            <button onClick={() => store.bringToFront(selected.map((w) => w.id))}>前面へ</button>
+            <button onClick={() => store.sendToBack(selected.map((w) => w.id))}>背面へ</button>
+            <button
+              disabled={selected.every((w) => w.locked) && board.role !== "owner"}
+              title={selected.every((w) => w.locked) && board.role !== "owner" ? "ロック解除はオーナーのみ" : undefined}
+              onClick={() => {
+                const lock = !selected.every((w) => w.locked);
+                store.updateMany(selected.map((w) => [w.id, { locked: lock }]));
+              }}
+            >
+              {selected.every((w) => w.locked) ? "ロック解除" : "ロック"}
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                store.remove(selected.filter((w) => !w.locked).map((w) => w.id));
+                setSelection(new Set());
+              }}
+            >
+              削除
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {(bench || SHOW_HUD) && <Hud stats={stats} total={store.widgets.size} camera={camera} />}
+
+      {shareOpen && <ShareDialog board={board} onClose={() => setShareOpen(false)} onBoardChange={onBoardChange} />}
+
+      {toast && (
+        <div className={`toast${toast.error ? " error" : ""}`} role="status">
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BoardTitle({ board, editable, onChange }: { board: Board; editable: boolean; onChange(b: Board): void }) {
+  const [value, setValue] = useState(board.title);
+  useEffect(() => setValue(board.title), [board.title]);
+  if (!editable) return <span className="board-title">{board.title}</span>;
+  const save = async () => {
+    const t = value.trim();
+    if (!t || t === board.title) return setValue(board.title);
+    try {
+      onChange((await api.updateBoard(board.id, { title: t })).board);
+    } catch {
+      setValue(board.title);
+    }
+  };
+  return (
+    <input
+      className="board-title-input"
+      // size to the text: CJK characters are about 1em wide, others about 0.6em
+      style={{ width: `calc(${[...value].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 1 : 0.6), 0) + 1}em + 14px)` }}
+      value={value}
+      maxLength={120}
+      aria-label="ボード名"
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") {
+          setValue(board.title);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+}
+
+function ButtonEditor({
+  w,
+  store,
+  camera,
+  picking,
+  setPicking,
+  run,
+}: {
+  w: WidgetData;
+  store: Session["store"];
+  camera: Camera;
+  picking: boolean;
+  setPicking(b: boolean): void;
+  run(a: JumpTarget): void;
+}) {
+  const action = w.props.action as JumpTarget;
+  const target =
+    action.kind === "jumpToWidget"
+      ? `${typeLabel(store.widgets.get(action.widgetId)?.type ?? "frame")}`
+      : action.kind === "jumpToPoint"
+        ? `座標 (${Math.round(action.x)}, ${Math.round(action.y)})`
+        : action.url;
+  return (
+    <>
+      <label className="row">
+        ラベル
+        <input value={String(w.props.label ?? "")} onChange={(e) => store.update(w.id, { props: { ...w.props, label: e.target.value } })} />
+      </label>
+      <div className="row muted">ジャンプ先: {target}</div>
+      <div className="row">
+        <button className={picking ? "on" : ""} onClick={() => setPicking(!picking)}>
+          {picking ? "ウィジェットをクリック…" : "ジャンプ先を選ぶ"}
+        </button>
+        <button
+          onClick={() => {
+            const c = camera.center();
+            store.update(w.id, { props: { ...w.props, action: { kind: "jumpToPoint", x: Math.round(c.x), y: Math.round(c.y), zoom: +camera.zoom.toFixed(3) } } });
+          }}
+        >
+          今の表示位置
+        </button>
+        <button onClick={() => run(action)} title="Ctrl+クリックでも実行">
+          ▶ 実行
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Hud({ stats, total, camera }: { stats: { rendered: number; mode: string }; total: number; camera: Camera }) {
+  const [fps, setFps] = useState(0);
+  const [zoom, setZoom] = useState(camera.zoom);
+  useEffect(() => {
+    let frames = 0;
+    let raf = 0;
+    const loop = () => {
+      frames++;
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    const iv = setInterval(() => {
+      setFps(frames);
+      frames = 0;
+      setZoom(camera.zoom);
+    }, 1000);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(iv);
+    };
+  }, [camera]);
+  return (
+    <div className="hud" aria-hidden>
+      {fps} fps · {Math.round(zoom * 100)}% · {stats.mode === "canvas" ? "canvas" : `DOM ${stats.rendered}`}/{total}
+    </div>
+  );
+}
+
+const statusLabel = (s: SyncStatus) => ({ local: "ローカル", connecting: "接続中…", synced: "保存済み", offline: "オフライン" })[s];
+export const typeLabel = (t: string) =>
+  (({ sticky: "付箋", text: "テキスト", shape: "図形", image: "画像", button: "ボタン", frame: "フレーム", ink: "手描き" }) as Record<string, string>)[t] ?? t;

@@ -40,6 +40,10 @@ interface Props {
   onPickTarget(id: string): void;
   awareness: Awareness | null;
   lodZoom: number;
+  /** Prefix for /assets/ image URLs (ASSETS_URL, D12); "" = same origin. */
+  assetsUrl: string;
+  /** Image files dropped or pasted onto the canvas, with the world point to place them. */
+  onFiles?(files: File[], at: { x: number; y: number }): void;
   apiRef: React.MutableRefObject<CanvasApi | null>;
   onStats(s: { rendered: number; mode: "dom" | "canvas" }): void;
 }
@@ -76,6 +80,8 @@ export function BoardCanvas(p: Props) {
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [cursors, setCursors] = useState<{ id: number; x: number; y: number; name: string; color: string }[]>([]);
   const [, forceRender] = useState(0);
+  // power-of-two zoom bucket: lets images pick a resolution without re-rendering every frame
+  const [zoomBucket, setZoomBucket] = useState(1);
 
   // mutable interaction state (no re-render)
   const s = useRef({
@@ -159,6 +165,8 @@ export function BoardCanvas(p: Props) {
     const z = camera.zoom;
     world.style.transform = `translate(${-camera.x * z}px, ${-camera.y * z}px) scale(${z})`;
     world.style.setProperty("--iz", String(1 / z));
+    const bucket = 2 ** Math.ceil(Math.log2(z));
+    setZoomBucket((b) => (b === bucket ? b : bucket));
     // mid zoom: cheaper painting (no shadows) while text is still readable
     world.classList.toggle("far", z < pr.current.lodZoom * 1.6);
     const wantCanvas = pr.current.lodZoom > 0 && z < pr.current.lodZoom;
@@ -559,6 +567,38 @@ export function BoardCanvas(p: Props) {
     return () => el.removeEventListener("wheel", onWheel);
   }, [camera]);
 
+  // images: drag & drop onto the canvas, or paste
+  useEffect(() => {
+    const el = viewportRef.current!;
+    const images = (list: FileList | null | undefined) => [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+    const onDragOver = (e: DragEvent) => {
+      if (!pr.current.onFiles || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    };
+    const onDrop = (e: DragEvent) => {
+      const files = images(e.dataTransfer?.files);
+      if (!files.length || !pr.current.onFiles) return;
+      e.preventDefault();
+      pr.current.onFiles(files, camera.toWorld(local(e).x, local(e).y));
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as HTMLElement).closest?.("input, textarea, [contenteditable]")) return;
+      const files = images(e.clipboardData?.files);
+      if (!files.length || !pr.current.onFiles) return;
+      e.preventDefault();
+      pr.current.onFiles(files, camera.center());
+    };
+    el.addEventListener("dragover", onDragOver);
+    el.addEventListener("drop", onDrop);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      el.removeEventListener("dragover", onDragOver);
+      el.removeEventListener("drop", onDrop);
+      window.removeEventListener("paste", onPaste);
+    };
+  }, [camera]);
+
   // keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -671,6 +711,8 @@ export function BoardCanvas(p: Props) {
             editing={editing === w.id}
             onTextChange={onTextChange}
             onEditEnd={onEditEnd}
+            imageScale={zoomBucket * (window.devicePixelRatio || 1)}
+            assetsUrl={p.assetsUrl}
           />
         ))}
         {single && p.canEdit && !p.viewMode && !single.locked && (

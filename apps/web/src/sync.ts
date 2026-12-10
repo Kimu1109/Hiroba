@@ -16,13 +16,19 @@ export type SyncStatus = "local" | "connecting" | "synced" | "offline";
 
 export interface SessionOptions {
   board: string;
-  token: string;
   userId: string;
-  serverUrl: string | null; // null = local only (bench / offline demo)
+  /** ws(s)://host/sync — the session cookie authenticates. null = local only (bench). */
+  serverUrl: string | null;
   seed?: (doc: Y.Doc) => void;
   onRejected(reason: string): void;
   onStatus(s: SyncStatus): void;
+  /** The server closed this board for us (e.g. our access changed). */
+  onClosed?(reason: string): void;
+  /** The server refused to open the board (no access, or cooling down). */
+  onAuthFailed?(reason: string): void;
 }
+
+export const syncUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/sync`;
 
 export interface Session {
   doc: Y.Doc;
@@ -43,9 +49,14 @@ export function openSession(o: SessionOptions): Session {
     url: o.serverUrl,
     name: o.board,
     document: doc,
-    token: o.token,
+    token: "", // auth is the HttpOnly session cookie on the WebSocket request
     onSynced: () => o.onStatus("synced"),
     onDisconnect: () => o.onStatus("offline"),
+    onClose: ({ event }) => {
+      // a document-level close from the server keeps the socket open; report it
+      if (event.code === 1000 && event.reason) o.onClosed?.(event.reason);
+    },
+    onAuthenticationFailed: ({ reason }) => o.onAuthFailed?.(reason),
     onStateless: ({ payload }) => {
       try {
         const m = JSON.parse(payload);

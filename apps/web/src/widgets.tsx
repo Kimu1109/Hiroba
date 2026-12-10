@@ -13,9 +13,12 @@ export interface WidgetViewProps {
   editing: boolean;
   onTextChange(id: string, text: string): void;
   onEditEnd(): void;
+  /** zoom bucket × devicePixelRatio: screen pixels per world pixel, for picking image sizes */
+  imageScale: number;
+  assetsUrl: string;
 }
 
-export const WidgetView = memo(function WidgetView({ w, selected, editing, onTextChange, onEditEnd }: WidgetViewProps) {
+export const WidgetView = memo(function WidgetView({ w, selected, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: WidgetViewProps) {
   const style: React.CSSProperties = {
     transform: `translate(${w.x}px, ${w.y}px)${w.rotation ? ` rotate(${w.rotation}deg)` : ""}`,
     width: w.w,
@@ -24,13 +27,26 @@ export const WidgetView = memo(function WidgetView({ w, selected, editing, onTex
   const cls = `w w-${w.type}${selected ? " sel" : ""}${w.locked ? " locked" : ""}`;
   return (
     <div className={cls} style={style} data-wid={w.id}>
-      <Body w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
+      <Body w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} imageScale={w.type === "image" ? imageScale : 1} assetsUrl={assetsUrl} />
       {w.locked && <span className="lock-badge" aria-label="ロック中">🔒</span>}
     </div>
   );
-});
+}, sameProps);
 
-function Body({ w, editing, onTextChange, onEditEnd }: Omit<WidgetViewProps, "selected">) {
+/** Only image widgets care about the zoom bucket; don't re-render the rest when it changes. */
+function sameProps(a: WidgetViewProps, b: WidgetViewProps) {
+  return (
+    a.w === b.w &&
+    a.selected === b.selected &&
+    a.editing === b.editing &&
+    a.onTextChange === b.onTextChange &&
+    a.onEditEnd === b.onEditEnd &&
+    a.assetsUrl === b.assetsUrl &&
+    (a.w.type !== "image" || a.imageScale === b.imageScale)
+  );
+}
+
+function Body({ w, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: Omit<WidgetViewProps, "selected">) {
   const fill = (w.style.fill as string) ?? undefined;
   switch (w.type) {
     case "sticky":
@@ -50,11 +66,11 @@ function Body({ w, editing, onTextChange, onEditEnd }: Omit<WidgetViewProps, "se
       );
     }
     case "image":
-      return <img className="image" src={w.props.src as string} alt={(w.props.alt as string) ?? ""} draggable={false} decoding="async" loading="lazy" />;
+      return <img className="image" src={imageSrc(w, imageScale, assetsUrl)} alt={(w.props.alt as string) ?? ""} draggable={false} decoding="async" loading="lazy" />;
     case "button": {
       const a = w.props.action as { kind: string } | undefined;
       return (
-        <div className="button" role="button">
+        <div className="wbutton" role="button">
           <span>{(w.props.label as string) || "ボタン"}</span>
           {a && <span className="button-kind">{a.kind === "openUrl" ? "↗" : "⌖"}</span>}
         </div>
@@ -73,7 +89,9 @@ function Body({ w, editing, onTextChange, onEditEnd }: Omit<WidgetViewProps, "se
   }
 }
 
-function TextBody({ w, editing, onTextChange, onEditEnd }: Omit<WidgetViewProps, "selected">) {
+type TextBodyProps = Pick<WidgetViewProps, "w" | "editing" | "onTextChange" | "onEditEnd">;
+
+function TextBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (editing && ref.current) {
@@ -114,6 +132,18 @@ function Ink({ w }: { w: WidgetData }) {
       <path d={d} fill="none" stroke={(w.props.color as string) ?? "#111"} strokeWidth={(w.props.width as number) ?? 3} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
+}
+
+/**
+ * Uploaded images ("/assets/<hash>") come in 256px, 1024px and original
+ * sizes; load the smallest that is sharp at the current zoom.
+ */
+export function imageSrc(w: WidgetData, scale: number, assetsUrl: string): string {
+  const src = w.props.src as string;
+  if (!/^\/assets\/[0-9a-f]{64}$/.test(src)) return src;
+  const px = Math.max(w.w, w.h) * scale;
+  const size = px <= 256 ? "256" : px <= 1024 ? "1024" : "orig";
+  return `${assetsUrl}${src}/${size}`;
 }
 
 /** Smooth path through points using quadratic midpoints. */
