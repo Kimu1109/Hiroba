@@ -351,6 +351,21 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const comments = useComments({ boardId: board.id, online: !bench, me: user?.id ?? guest?.id ?? null, loggedIn: !!user, onEvent: session.onEvent });
   const canComment = !!user || (isGuest && !!guest && policy.canChat);
   const { markRead } = comments;
+  // a comment change on this board may be a notification for us: let the bell look again
+  useEffect(() => session.onEvent((e) => e.type === "comments" && window.dispatchEvent(new Event("hiroba:comments"))), [session]);
+  // "#c=<thread>" (from a notification): open the comments at that thread, once it is loaded
+  const threadLink = useRef(/^#c=([\w-]{1,64})$/.exec(location.hash)?.[1]);
+  useEffect(() => {
+    const id = threadLink.current;
+    const t = id && comments.threads.find((x) => x.id === id);
+    if (!t) return;
+    threadLink.current = undefined;
+    setCommentsOpen(true);
+    setShowResolved(t.resolved);
+    setOpenThread(t.id);
+    const p = pinAt(t, store);
+    if (p) camera.animateTo(camera.centeredOn(p.x, p.y, Math.max(camera.zoom, 0.8)));
+  }, [comments.threads, store, camera]);
   useEffect(() => {
     if (commentsOpen) void markRead();
   }, [commentsOpen, comments.threads, markRead]);

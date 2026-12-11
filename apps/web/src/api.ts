@@ -354,14 +354,15 @@ export interface CommentThread {
   y: number;
   resolved: boolean;
   createdAt: string;
-  comments: { id: string; authorId: string | null; author: string; body: string; createdAt: string }[];
+  comments: { id: string; authorId: string | null; author: string; body: string; mentions?: string[]; createdAt: string }[];
 }
 
 const cpath = (boardId: string, rest = "") => `/api/boards/${encodeURIComponent(boardId)}/comments${rest}`;
 export const commentsApi = {
   list: (boardId: string) => call<{ threads: CommentThread[]; readAt: string | null }>("GET", cpath(boardId)),
-  create: (boardId: string, t: { widgetId?: string; x: number; y: number; body: string }) => call<{ id: string }>("POST", cpath(boardId), t),
-  reply: (boardId: string, threadId: string, body: string) => call("POST", cpath(boardId, `/${encodeURIComponent(threadId)}/replies`), { body }),
+  create: (boardId: string, t: { widgetId?: string; x: number; y: number; body: string; mentions?: string[] }) => call<{ id: string }>("POST", cpath(boardId), t),
+  reply: (boardId: string, threadId: string, body: string, mentions: string[] = []) =>
+    call("POST", cpath(boardId, `/${encodeURIComponent(threadId)}/replies`), { body, mentions }),
   resolve: (boardId: string, threadId: string, resolved: boolean) => call("PATCH", cpath(boardId, `/${encodeURIComponent(threadId)}`), { resolved }),
   remove: (boardId: string, threadId: string, commentId: string) => call("DELETE", cpath(boardId, `/${encodeURIComponent(threadId)}/${encodeURIComponent(commentId)}`)),
   read: (boardId: string) => call("POST", cpath(boardId, "/read")),
@@ -398,6 +399,23 @@ export const pluginsApi = {
   },
   setEnabled: (id: string, enabled: boolean) => call("PATCH", `/api/admin/plugins/${encodeURIComponent(id)}`, { enabled }),
   remove: (id: string) => call("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`),
+};
+
+export interface Notification {
+  id: string;
+  kind: "mention" | "reply";
+  boardId: string;
+  boardTitle: string;
+  threadId: string;
+  actor: string;
+  excerpt: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export const notificationsApi = {
+  list: () => call<{ unread: number; notifications: Notification[] }>("GET", "/api/notifications"),
+  read: (ids?: string[]) => call("POST", "/api/notifications/read", ids ? { ids } : {}),
 };
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

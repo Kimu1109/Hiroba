@@ -1,0 +1,85 @@
+/**
+ * End-to-end check of M6 features in real browsers.
+ *
+ *   node e2e/m6.mjs [--url http://localhost:3000] [--shots dir]
+ *
+ * Needs a fresh database (the first account becomes the admin).
+ */
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const arg = (k, d) => (process.argv.includes(`--${k}`) ? process.argv[process.argv.indexOf(`--${k}`) + 1] : d);
+const URL = arg("url", "http://localhost:3000");
+const SHOTS = arg("shots", "");
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const insecure = /^https:\/\/localhost/.test(URL) ? { ignoreHTTPSErrors: true } : {};
+let step = 0;
+const ok = (m) => console.log(`✓ ${++step}. ${m}`);
+const shot = (p, n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}.png` });
+const errors = [];
+const run = Date.now().toString(36);
+const browser = await chromium.launch();
+
+async function context(name, opts = { viewport: { width: 1400, height: 900 } }) {
+  const ctx = await browser.newContext({ ...insecure, ...opts });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && !/WebSocket|Failed to load resource|status of 4\d\d/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
+  const api = async (method, path, data) => {
+    const r = await ctx.request.fetch(URL + path, { method, headers: { "x-hiroba": "1" }, data, failOnStatusCode: false });
+    if (!r.ok()) throw new Error(`${method} ${path}: ${r.status()} ${await r.text()}`);
+    return r.json();
+  };
+  return { ctx, page, api };
+}
+
+// ---- mentions and notifications ----
+const owner = await context("owner");
+await owner.api("POST", "/api/auth/signup", { email: `owner-${run}@example.com`, password: "correct horse battery", displayName: "Owner" });
+await owner.api("PUT", "/api/admin/settings", { allowSignup: true });
+const { board } = await owner.api("POST", "/api/boards", { title: "企画会議" });
+const member = await context("member");
+await member.api("POST", "/api/auth/signup", { email: `member-${run}@example.com`, password: "correct horse battery", displayName: "Hanako" });
+const inv = await owner.api("POST", `/api/boards/${board.id}/invites`, { role: "editor" });
+await member.api("POST", `/api/invites/${inv.invite.url.split("/invite/")[1]}/accept`);
+
+const O = owner.page;
+await O.goto(`${URL}/b/${board.id}`);
+await O.waitForSelector(".status-synced");
+await O.getByRole("button", { name: "コメント", exact: true }).click();
+await O.getByRole("button", { name: "コメントを付ける" }).click();
+await O.mouse.click(700, 450);
+const box = O.getByLabel("コメントを書く");
+await box.fill("日程について @Ha");
+await O.getByRole("option", { name: "@Hanako" }).click();
+await box.press("End");
+await box.type("確認お願いします");
+await box.press("Enter");
+await O.locator(".comment-pin", { hasText: "1" }).waitFor();
+ok("an @mention is picked from the board's members");
+
+const M = member.page;
+await M.goto(`${URL}/boards`);
+await M.getByRole("button", { name: "通知 (未読 1)" }).click();
+await M.getByRole("menuitem", { name: /Owner さんがあなたをメンションしました/ }).click();
+await M.waitForURL(`**/b/${board.id}**`);
+await M.locator(".comment-card .mention", { hasText: "@Hanako" }).waitFor();
+await shot(M, "m6-1-mention");
+await M.getByLabel("返信").fill("了解しました");
+await M.getByLabel("返信").press("Enter");
+ok("the mentioned person is notified, and the notification opens the thread");
+
+await O.getByRole("button", { name: "通知 (未読 1)" }).waitFor({ timeout: 40000 });
+await O.getByRole("button", { name: "通知 (未読 1)" }).click();
+await O.getByRole("menuitem", { name: /Hanako さんが返信しました/ }).waitFor();
+await O.getByRole("button", { name: "すべて既読にする" }).click();
+await O.getByRole("button", { name: "通知", exact: true }).waitFor();
+ok("the thread's author is told about the reply and can mark everything read");
+
+if (errors.length) {
+  console.error("page errors:\n" + errors.join("\n"));
+  process.exitCode = 1;
+} else console.log("all good");
+await browser.close();

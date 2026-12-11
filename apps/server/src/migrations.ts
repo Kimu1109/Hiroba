@@ -388,4 +388,24 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "0012_notifications",
+    sql: `
+      -- @mentions in comments, and a per-person notification inbox (M6)
+      ALTER TABLE comments ADD COLUMN mentions text[] NOT NULL DEFAULT '{}';
+      CREATE TABLE notifications (
+        id         text PRIMARY KEY,
+        user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind       text NOT NULL CHECK (kind IN ('mention', 'reply')),
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        thread_id  text NOT NULL,
+        comment_id text NOT NULL,
+        actor_name text NOT NULL,
+        excerpt    text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        read_at    timestamptz
+      );
+      CREATE INDEX notifications_user ON notifications(user_id, created_at DESC);
+    `,
+  },
 ];

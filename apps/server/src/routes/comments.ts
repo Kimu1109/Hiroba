@@ -21,6 +21,8 @@ const params = z.object({ id: z.string().min(1).max(64) });
 const threadParams = params.extend({ threadId: z.string().min(1).max(64) });
 const coord = z.number().finite().min(-LIMITS.maxCoord).max(LIMITS.maxCoord);
 const body = z.string().trim().min(1).max(2000);
+/** user ids the writer @mentioned (the composer sends them alongside the text) */
+const mentions = z.array(z.string().min(1).max(64)).max(20).default([]);
 
 interface ThreadRow {
   id: string;
@@ -65,12 +67,44 @@ export function commentRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets:
   }
   const changed = (boardId: string) => sync.broadcast(boardId, { type: "comments" });
 
+  /** Of the people the writer @mentioned, those who can see this board (others are dropped silently). */
+  async function mentionable(boardId: string, ids: string[]) {
+    const out: string[] = [];
+    for (const uid of new Set(ids)) {
+      const a = await boardAccess(db, boardId, uid);
+      const u = a && (await db.one<{ disabled_at: Date | null }>("SELECT disabled_at FROM users WHERE id = $1", [uid]));
+      if (u && !u.disabled_at) out.push(uid);
+    }
+    return out;
+  }
+
+  /**
+   * Notifications for a new comment: a "mention" for everyone @mentioned, a
+   * "reply" for the others who wrote in the thread before. Never for the writer.
+   */
+  async function notify(boardId: string, threadId: string, commentId: string, w: { userId: string | null; name: string }, text: string, mentioned: string[]) {
+    const earlier = await db.query<{ user_id: string }>(
+      "SELECT DISTINCT user_id FROM comments WHERE thread_id = $1 AND user_id IS NOT NULL AND id <> $2 AND deleted_at IS NULL",
+      [threadId, commentId],
+    );
+    const targets = new Map<string, "mention" | "reply">();
+    for (const { user_id } of earlier) if ((await boardAccess(db, boardId, user_id)) !== null) targets.set(user_id, "reply");
+    for (const uid of mentioned) targets.set(uid, "mention");
+    if (w.userId) targets.delete(w.userId);
+    const excerpt = text.replace(/\s+/g, " ").slice(0, 140);
+    for (const [uid, kind] of targets)
+      await db.query(
+        "INSERT INTO notifications (id, user_id, kind, board_id, thread_id, comment_id, actor_name, excerpt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [newId(), uid, kind, boardId, threadId, commentId, w.name, excerpt],
+      );
+  }
+
   app.get("/api/boards/:id/comments", async (req) => {
     const { id } = parse(params, req.params);
     await view(req, id);
     const threads = await db.query<ThreadRow>("SELECT * FROM comment_threads WHERE board_id = $1 ORDER BY created_at LIMIT 1000", [id]);
     const comments = await db.query<CommentRow>(
-      "SELECT id, thread_id, user_id, guest_id, author_name, body, created_at FROM comments WHERE board_id = $1 AND deleted_at IS NULL ORDER BY created_at",
+      "SELECT id, thread_id, user_id, guest_id, author_name, body, mentions, created_at FROM comments WHERE board_id = $1 AND deleted_at IS NULL ORDER BY created_at",
       [id],
     );
     const read = req.user ? await db.one<{ read_at: Date }>("SELECT read_at FROM comment_reads WHERE board_id = $1 AND user_id = $2", [id, req.user.id]) : undefined;
@@ -86,7 +120,7 @@ export function commentRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets:
           y: t.y,
           resolved: !!t.resolved_at,
           createdAt: t.created_at,
-          comments: byThread.get(t.id)!.map((c) => ({ id: c.id, authorId: c.user_id ?? c.guest_id, author: c.author_name, body: c.body, createdAt: c.created_at })),
+          comments: byThread.get(t.id)!.map((c) => ({ id: c.id, authorId: c.user_id ?? c.guest_id, author: c.author_name, body: c.body, mentions: (c.mentions as string[] | undefined) ?? [], createdAt: c.created_at })),
         })),
       readAt: read?.read_at ?? null,
     };
@@ -94,32 +128,38 @@ export function commentRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets:
 
   app.post("/api/boards/:id/comments", async (req) => {
     const { id } = parse(params, req.params);
-    const b = parse(z.object({ widgetId: z.string().min(1).max(64).optional(), x: coord, y: coord, body }), req.body);
+    const b = parse(z.object({ widgetId: z.string().min(1).max(64).optional(), x: coord, y: coord, body, mentions }), req.body);
     const w = await writer(req, id);
     const threadId = newId();
+    const commentId = newId();
+    const who = await mentionable(id, b.mentions);
     await db.tx(async (q) => {
       await q.query("INSERT INTO comment_threads (id, board_id, widget_id, x, y) VALUES ($1, $2, $3, $4, $5)", [threadId, id, b.widgetId ?? null, b.x, b.y]);
-      await q.query("INSERT INTO comments (id, thread_id, board_id, user_id, guest_id, author_name, body) VALUES ($1, $2, $3, $4, $5, $6, $7)", [
-        newId(), threadId, id, w.userId, w.guestId, w.name, b.body,
+      await q.query("INSERT INTO comments (id, thread_id, board_id, user_id, guest_id, author_name, body, mentions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [
+        commentId, threadId, id, w.userId, w.guestId, w.name, b.body, who,
       ]);
     });
+    await notify(id, threadId, commentId, w, b.body, who);
     changed(id);
     return { id: threadId };
   });
 
   app.post("/api/boards/:id/comments/:threadId/replies", async (req) => {
     const { id, threadId } = parse(threadParams, req.params);
-    const b = parse(z.object({ body }), req.body);
+    const b = parse(z.object({ body, mentions }), req.body);
     const w = await writer(req, id);
     const t = await db.one("SELECT 1 FROM comment_threads WHERE id = $1 AND board_id = $2", [threadId, id]);
     if (!t) fail(404, "not_found");
+    const commentId = newId();
+    const who = await mentionable(id, b.mentions);
     await db.tx(async (q) => {
-      await q.query("INSERT INTO comments (id, thread_id, board_id, user_id, guest_id, author_name, body) VALUES ($1, $2, $3, $4, $5, $6, $7)", [
-        newId(), threadId, id, w.userId, w.guestId, w.name, b.body,
+      await q.query("INSERT INTO comments (id, thread_id, board_id, user_id, guest_id, author_name, body, mentions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [
+        commentId, threadId, id, w.userId, w.guestId, w.name, b.body, who,
       ]);
       // a reply reopens a resolved thread
       await q.query("UPDATE comment_threads SET resolved_at = NULL, resolved_by = NULL, updated_at = now() WHERE id = $1", [threadId]);
     });
+    await notify(id, threadId, commentId, w, b.body, who);
     changed(id);
     return { ok: true };
   });

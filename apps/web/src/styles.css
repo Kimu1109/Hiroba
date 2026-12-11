@@ -103,7 +103,7 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
 /* ---------- chrome ---------- */
 .topbar {
   position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 12px; pointer-events: none;
-  z-index: 4; /* above the article (reflow) view */
+  z-index: 6; /* above the article (reflow) view, and its menus above the side panels (z-index 4) */
 }
 .topbar > * { pointer-events: auto; }
 .topbar button, .topbar .button, .status { white-space: nowrap; }
@@ -504,11 +504,11 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .comment-pin.resolved { background: #94a3b8; }
 .comment-pin.on { outline: 3px solid rgba(124,58,237,.35); }
 .comment-card {
-  position: absolute; pointer-events: auto; width: 320px; max-height: 330px; overflow: auto; background: var(--panel);
+  position: absolute; pointer-events: auto; width: 320px; overflow: visible; background: var(--panel);
   border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px;
 }
 .comment-card-close { position: absolute; right: 4px; top: 4px; min-height: 0; padding: 4px; }
-.comment-list { list-style: none; margin: 0; padding: 0 20px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.comment-list { list-style: none; margin: 0; padding: 0 20px 0 0; display: flex; flex-direction: column; gap: 10px; max-height: 210px; overflow: auto; }
 .comment-meta { display: flex; gap: 6px; align-items: baseline; font-size: 12px; flex-wrap: wrap; }
 .comment-body { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
 .comment-del { min-height: 0; padding: 0 4px; margin-left: auto; color: var(--muted); }
@@ -555,3 +555,31 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 }
 .plugin-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: none; background: none; padding: 8px; border-radius: 8px; }
 .plugin-menu button:hover { background: #f1f5f9; }
+
+/* ---------- mentions & notifications (M6) ---------- */
+.mention { background: #ede9fe; color: #5b21b6; border-radius: 4px; padding: 0 2px; }
+.comment-compose { position: relative; }
+.mention-list {
+  position: absolute; left: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--panel);
+  border-radius: 10px; box-shadow: var(--shadow); min-width: 180px; z-index: 5;
+}
+.mention-list button { width: 100%; justify-content: flex-start; border: none; background: none; min-height: 30px; }
+.mention-list button.on, .mention-list button:hover { background: #ede9fe; }
+.user-menu { display: flex; align-items: center; gap: 8px; }
+.notif { position: relative; }
+.notif-bell { position: relative; border: none; background: none; min-height: 36px; padding: 4px 6px; border-radius: 999px; }
+.notif-bell.on, .notif-bell:hover { background: rgba(15,23,42,.06); }
+.notif-bell .unread {
+  position: absolute; top: -2px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.notif-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); width: min(360px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; z-index: 40;
+  background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px;
+}
+.notif-menu ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.notif-menu li button { width: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; border: none; background: none; padding: 8px; border-radius: 8px; }
+.notif-menu li button:hover { background: #f1f5f9; }
+.notif-menu li button.unread-item { background: #eff6ff; }
+.notif-what { display: block; }
+.notif-excerpt { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }

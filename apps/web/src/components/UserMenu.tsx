@@ -4,6 +4,7 @@ import { accountApi, api, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
+import { NotificationsBell } from "./Notifications.tsx";
 
 export function UserMenu() {
   const { user, setUser } = useAuth();
@@ -12,6 +13,7 @@ export function UserMenu() {
   if (!user) return null;
   return (
     <div className="user-menu">
+      <NotificationsBell />
       <button className="avatar" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title={user.email}>
         {user.displayName.slice(0, 1).toUpperCase()}
       </button>

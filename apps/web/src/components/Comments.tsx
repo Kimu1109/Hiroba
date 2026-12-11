@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { WidgetData } from "@hiroba/shared";
 import { IconCircleCheck, IconMessageCirclePlus, IconMessageDots, IconTrash, IconX } from "@tabler/icons-react";
-import { commentsApi, errorMessage, type CommentThread } from "../api.ts";
+import { api, commentsApi, errorMessage, type CommentThread, type Member } from "../api.ts";
 import { useBoard } from "../board-context.tsx";
 import type { Camera } from "../camera.ts";
 import type { BoardStore } from "../store.ts";
@@ -136,8 +136,8 @@ export function CommentsLayer({
           <Composer
             autoFocus
             placeholder="コメントを書く"
-            onSend={async (body) => {
-              await commentsApi.create(board!.boardId, { widgetId: draft.widgetId, x: draft.x, y: draft.y, body });
+            onSend={async (body, mentions) => {
+              await commentsApi.create(board!.boardId, { widgetId: draft.widgetId, x: draft.x, y: draft.y, body, mentions });
               setDraft(null);
               await reload();
             }}
@@ -195,7 +195,9 @@ function Thread({ thread, canWrite, reload, onResolved }: { thread: CommentThrea
                 </button>
               )}
             </div>
-            <div className="comment-body">{c.body}</div>
+            <div className="comment-body">
+              <CommentBody text={c.body} mentions={c.mentions ?? []} />
+            </div>
           </li>
         ))}
       </ul>
@@ -215,7 +217,7 @@ function Thread({ thread, canWrite, reload, onResolved }: { thread: CommentThrea
         </button>
       )}
       {canWrite ? (
-        <Composer placeholder="返信" onSend={(body) => act(() => commentsApi.reply(board!.boardId, thread.id, body))} />
+        <Composer placeholder="返信" onSend={(body, mentions) => act(() => commentsApi.reply(board!.boardId, thread.id, body, mentions))} />
       ) : (
         <p className="small muted">ログインすると返信できます。</p>
       )}
@@ -223,22 +225,85 @@ function Thread({ thread, canWrite, reload, onResolved }: { thread: CommentThrea
   );
 }
 
-function Composer({ placeholder, onSend, autoFocus }: { placeholder: string; onSend(body: string): Promise<void>; autoFocus?: boolean }) {
+// members of the board, for @mention suggestions (logged-in people only; others get none)
+const memberCache = new Map<string, Promise<Member[]>>();
+function useMembers(boardId: string | undefined, enabled: boolean): Member[] {
+  const [list, setList] = useState<Member[]>([]);
+  useEffect(() => {
+    if (!boardId || !enabled) return;
+    let p = memberCache.get(boardId);
+    if (!p) {
+      p = api.members(boardId).then((r) => r.members, () => []);
+      memberCache.set(boardId, p);
+    }
+    let on = true;
+    void p.then((l) => on && setList(l));
+    return () => {
+      on = false;
+    };
+  }, [boardId, enabled]);
+  return list;
+}
+
+/** "@name" of each mentioned member, highlighted. */
+function CommentBody({ text, mentions }: { text: string; mentions: string[] }) {
+  const board = useBoard();
+  const members = useMembers(board?.boardId, !!board?.user && mentions.length > 0);
+  const names = members.filter((m) => mentions.includes(m.id)).map((m) => `@${m.displayName}`);
+  if (!names.length) return <>{text}</>;
+  const re = new RegExp(`(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "g");
+  return (
+    <>
+      {text.split(re).map((part, i) => (names.includes(part) ? <mark key={i} className="mention">{part}</mark> : part))}
+    </>
+  );
+}
+
+function Composer({ placeholder, onSend, autoFocus }: { placeholder: string; onSend(body: string, mentions: string[]): Promise<void>; autoFocus?: boolean }) {
+  const board = useBoard();
+  const members = useMembers(board?.boardId, !!board?.user);
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState<Member[]>([]);
+  const [query, setQuery] = useState<{ at: number; q: string } | null>(null);
+  const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
+  const me = board?.user?.id;
+  const suggestions = query ? members.filter((m) => m.id !== me && m.displayName.toLowerCase().includes(query.q.toLowerCase())).slice(0, 6) : [];
+
+  // an "@word" right before the caret opens the suggestions
+  const look = (value: string, caret: number) => {
+    const m = /(^|\s)@([^\s@]{0,30})$/.exec(value.slice(0, caret));
+    setQuery(m ? { at: caret - m[2]!.length - 1, q: m[2]! } : null);
+    setActive(0);
+  };
+  const pick = (m: Member) => {
+    if (!query) return;
+    const caret = ref.current?.selectionStart ?? text.length;
+    const next = `${text.slice(0, query.at)}@${m.displayName} ${text.slice(caret)}`;
+    setText(next);
+    setPicked((p) => (p.some((x) => x.id === m.id) ? p : [...p, m]));
+    setQuery(null);
+    const pos = query.at + m.displayName.length + 2;
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(pos, pos);
+    });
+  };
   const send = async () => {
     const body = text.trim();
     if (!body || busy) return;
     setBusy(true);
     setError("");
     try {
-      await onSend(body);
+      // only the mentions still in the text
+      await onSend(body, picked.filter((m) => body.includes(`@${m.displayName}`)).map((m) => m.id));
       setText("");
+      setPicked([]);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -250,12 +315,32 @@ function Composer({ placeholder, onSend, autoFocus }: { placeholder: string; onS
       <textarea
         ref={ref}
         value={text}
-        placeholder={placeholder}
+        placeholder={members.length ? `${placeholder} (@ で人を呼ぶ)` : placeholder}
         maxLength={2000}
         rows={2}
         aria-label={placeholder}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          look(e.target.value, e.target.selectionStart);
+        }}
         onKeyDown={(e) => {
+          if (suggestions.length) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((a) => (a + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length);
+              return;
+            }
+            if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              pick(suggestions[active]!);
+              return;
+            }
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setQuery(null);
+              return;
+            }
+          }
           // Enter sends (not while composing Japanese); Shift+Enter is a new line
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -266,6 +351,25 @@ function Composer({ placeholder, onSend, autoFocus }: { placeholder: string; onS
       <button className="primary" onClick={send} disabled={busy || !text.trim()}>
         送信
       </button>
+      {suggestions.length > 0 && (
+        <ul className="mention-list" role="listbox" aria-label="メンションする人">
+          {suggestions.map((m, i) => (
+            <li key={m.id}>
+              <button
+                role="option"
+                aria-selected={i === active}
+                className={i === active ? "on" : ""}
+                onMouseDown={(e) => {
+                  e.preventDefault(); // keep the text box focused
+                  pick(m);
+                }}
+              >
+                @{m.displayName}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && <p className="error small">{error}</p>}
     </div>
   );
