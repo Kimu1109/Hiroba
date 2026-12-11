@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { WidgetData } from "@hiroba/shared";
 import type { Camera } from "../camera.ts";
 import { Ico } from "../icons.tsx";
-import { IconChevronLeft, IconChevronRight, IconX } from "@tabler/icons-react";
+import { IconChevronLeft, IconChevronRight, IconNotes, IconX } from "@tabler/icons-react";
 
 /** Camera state that fills the window with `f` (ignoring the editor's toolbars). */
 export function slideView(camera: Camera, f: WidgetData) {
@@ -27,12 +27,18 @@ export function Presenter({
   camera,
   onIndex,
   onExit,
+  following = null,
+  onPresenterWindow,
 }: {
   slides: WidgetData[];
   index: number;
   camera: Camera;
   onIndex(i: number): void;
   onExit(): void;
+  /** watching someone else's presentation: their name (our own controls are off) */
+  following?: string | null;
+  /** open the presenter window (notes, next slide, timer) */
+  onPresenterWindow?(): void;
 }) {
   const slide = slides[index];
   const go = useCallback((i: number) => onIndex(Math.max(0, Math.min(slides.length - 1, i))), [onIndex, slides.length]);
@@ -92,28 +98,34 @@ export function Presenter({
     };
   }, [camera, go, index, slide]);
 
-  // leaving full screen (Esc in full screen never reaches the page) ends the presentation
-  useEffect(() => {
-    const onFs = () => !document.fullscreenElement && onExit();
-    document.addEventListener("fullscreenchange", onFs);
-    return () => document.removeEventListener("fullscreenchange", onFs);
-  }, [onExit]);
+  // Leaving full screen does not end the presentation: opening the presenter window (or
+  // switching screens) leaves full screen too. Esc in full screen only leaves full screen;
+  // a second Esc ends the presentation.
 
   if (!slide) return null;
   return (
     <>
       <div className="present-progress" style={{ width: `${((index + 1) / slides.length) * 100}%` }} />
       <div className="present-bar" role="toolbar" aria-label="プレゼン">
-        <button onClick={() => go(index - 1)} disabled={index === 0} aria-label="前のスライド">
-          <Ico icon={IconChevronLeft} />
-        </button>
+        {following === null && (
+          <button onClick={() => go(index - 1)} disabled={index === 0} aria-label="前のスライド">
+            <Ico icon={IconChevronLeft} />
+          </button>
+        )}
         <span className="present-pos" aria-live="polite">
           {index + 1} / {slides.length}
-          <span className="present-title">{(slide.props.title as string) || "無題"}</span>
+          <span className="present-title">{following !== null ? `${following} さんの発表を表示中` : (slide.props.title as string) || "無題"}</span>
         </span>
-        <button onClick={() => go(index + 1)} disabled={index === slides.length - 1} aria-label="次のスライド">
-          <Ico icon={IconChevronRight} />
-        </button>
+        {following === null && (
+          <button onClick={() => go(index + 1)} disabled={index === slides.length - 1} aria-label="次のスライド">
+            <Ico icon={IconChevronRight} />
+          </button>
+        )}
+        {onPresenterWindow && (
+          <button onClick={onPresenterWindow} aria-label="発表者画面を開く" title="発表者画面 (メモ・次のスライド・タイマー) を別ウィンドウで開く">
+            <Ico icon={IconNotes} />
+          </button>
+        )}
         <button onClick={onExit} aria-label="プレゼンを終わる" title="終わる (Esc)">
           <Ico icon={IconX} />
         </button>

@@ -126,6 +126,7 @@ await A.getByRole("button", { name: "今の状態を保存" }).click();
 await A.locator(".dialog li", { hasText: "矢印あり" }).waitFor();
 await A.getByRole("button", { name: "閉じる" }).click();
 // delete sticky S1: its connector goes too
+const s1 = await A.locator(".w-sticky", { hasText: "S1" }).getAttribute("data-wid");
 await A.locator(".w-sticky", { hasText: "S1" }).click();
 await A.keyboard.press("Delete");
 await B.waitForFunction(() => !document.querySelector(".connector"), null, { timeout: 5000 });
@@ -205,7 +206,8 @@ if (raw !== undefined && !insecure.ignoreHTTPSErrors) {
 const visitorCtx = await browser.newContext({ ...insecure, viewport: { width: 1280, height: 800 } });
 const V = await visitorCtx.newPage();
 V.on("pageerror", (e) => errors.push(`visitor: ${e.message}`));
-await V.goto(`${URL}/s/m2-${run}`);
+// open the page at sticky S1 (without a link, the page opens showing the board as a whole)
+await V.goto(`${URL}/s/m2-${run}#w=${s1}`);
 await V.locator(".w-sticky", { hasText: "S1" }).waitFor();
 if (await V.locator(".toolbar").count()) throw new Error("visitor got a toolbar");
 if (await V.getByRole("button", { name: "共有" }).count()) throw new Error("visitor got the share button");
@@ -223,7 +225,8 @@ await P.locator(".reflow .w-sticky", { hasText: "S1" }).waitFor();
 ok(`on a phone the ${isAdmin ? "top page" : "public page"} opens as an article of frames`);
 await shot(P, "m2-6-public-phone");
 await P.getByRole("button", { name: "キャンバスで見る" }).click();
-await P.locator(".viewport .w-sticky").first().waitFor();
+// the canvas opens at the start of the board (the whole board would be too small on a phone)
+await P.locator(".viewport .w-frame").first().waitFor();
 ok("…and can switch to the canvas");
 
 if (errors.length) {

@@ -78,6 +78,41 @@ await O.getByRole("button", { name: "すべて既読にする" }).click();
 await O.getByRole("button", { name: "通知", exact: true }).waitFor();
 ok("the thread's author is told about the reply and can mark everything read");
 
+// ---- presenter view and watching together ----
+const { board: deck } = await owner.api("POST", "/api/boards/from-template", { template: "retro", title: "ふりかえり発表" });
+const inv2 = await owner.api("POST", `/api/boards/${deck.id}/invites`, { role: "viewer" });
+await member.api("POST", `/api/invites/${inv2.invite.url.split("/invite/")[1]}/accept`);
+await O.goto(`${URL}/b/${deck.id}`);
+await O.waitForSelector(".status-synced");
+// select the first frame (click inside it, away from its stickies) and write its notes
+await O.locator(".frame-title", { hasText: "Keep" }).click();
+await O.getByLabel("発表者メモ (メンバーだけに見える)").fill("まず良かった点から話す");
+await O.getByLabel("発表者メモ (メンバーだけに見える)").blur();
+await O.waitForTimeout(300);
+await O.keyboard.press("Escape");
+
+await O.getByRole("button", { name: "プレゼン", exact: true }).click();
+await O.locator(".present-pos", { hasText: "1 / 3" }).waitFor();
+const [pw] = await Promise.all([O.waitForEvent("popup"), O.getByRole("button", { name: "発表者画面を開く" }).click()]);
+await pw.getByLabel("発表者メモ").getByText("まず良かった点から話す").waitFor();
+await pw.getByText("Problem (困ったこと)").waitFor(); // the next slide
+await shot(pw, "m6-2-presenter");
+await pw.getByRole("button", { name: "次のスライド" }).click();
+await O.locator(".present-pos", { hasText: "2 / 3" }).waitFor();
+ok("the presenter window shows the notes and next slide, and drives the slides");
+
+await M.goto(`${URL}/b/${deck.id}`);
+await M.getByText("Owner さんが発表しています").waitFor();
+await M.getByRole("button", { name: "一緒に見る" }).click();
+await M.locator(".present-pos", { hasText: "2 / 3" }).waitFor();
+await M.getByText("Owner さんの発表を表示中").waitFor();
+await pw.getByRole("button", { name: "次のスライド" }).click();
+await M.locator(".present-pos", { hasText: "3 / 3" }).waitFor();
+await pw.getByRole("button", { name: "終わる" }).click();
+await M.locator(".topbar").waitFor();
+await O.locator(".topbar").waitFor();
+ok("others can watch together: they follow the presenter's slides and leave when it ends");
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;

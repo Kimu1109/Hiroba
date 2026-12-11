@@ -408,4 +408,18 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       CREATE INDEX notifications_user ON notifications(user_id, created_at DESC);
     `,
   },
+  {
+    id: "0013_slide_notes",
+    sql: `
+      -- speaker notes per frame (M6): outside the board document, so visitors never receive them
+      CREATE TABLE slide_notes (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        frame_id   text NOT NULL,
+        notes      text NOT NULL CHECK (char_length(notes) <= 5000),
+        updated_by text REFERENCES users(id) ON DELETE SET NULL,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (board_id, frame_id)
+      );
+    `,
+  },
 ];

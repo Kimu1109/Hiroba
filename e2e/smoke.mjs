@@ -129,6 +129,10 @@ ok("phone user's sticky appeared on the desktop");
 
 // bob sees the formatting and edits the owner's text widget (double tap)
 await bob.locator(".w-text h1", { hasText: "見出し" }).waitFor();
+// bring the text widget into view (the board opens showing all of its content)
+const textId = await bob.locator(".w-text").getAttribute("data-wid");
+await bob.evaluate((id) => (location.hash = `#w=${id}`), textId);
+await bob.waitForTimeout(700);
 const textBox = await bob.locator(".w-text").boundingBox();
 await bob.touchscreen.tap(textBox.x + 20, textBox.y + textBox.height - 10);
 await bob.waitForTimeout(80);

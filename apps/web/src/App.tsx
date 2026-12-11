@@ -6,6 +6,7 @@ import { BoardsPage } from "./pages/Boards.tsx";
 import { InvitePage } from "./pages/Invite.tsx";
 import { BenchPage, BoardPage } from "./pages/Board.tsx";
 import { PublicPage } from "./pages/Public.tsx";
+import { PresenterPage } from "./pages/Presenter.tsx";
 import { AdminPage } from "./pages/Admin.tsx";
 import { ResetPage } from "./pages/Reset.tsx";
 
@@ -40,6 +41,7 @@ function Routes() {
   if (path === "/signup") return <LoginPage mode="signup" />;
   if (path === "/bench") return <BenchPage />;
   if (path === "/boards") return user ? <BoardsPage /> : null;
+  if ((m = match("/b/:id/presenter", path))) return user ? <PresenterPage boardId={m.id!} /> : null;
   if ((m = match("/b/:id", path))) return <BoardPage id={m.id!} />;
   if ((m = match("/invite/:token", path))) return <InvitePage token={m.token!} />;
   if ((m = match("/s/:slug", path))) return <PublicPage slug={m.slug!} />;

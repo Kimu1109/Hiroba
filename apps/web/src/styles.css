@@ -583,3 +583,26 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .notif-menu li button.unread-item { background: #eff6ff; }
 .notif-what { display: block; }
 .notif-excerpt { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+
+/* ---------- presenter view & watching together (M6) ---------- */
+.slide-notes textarea { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; resize: vertical; }
+.present-invite {
+  position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 10px;
+  background: var(--ink); color: #fff; padding: 6px 8px 6px 14px; border-radius: 999px; box-shadow: var(--shadow); font-size: 14px;
+}
+.presenter-page { height: 100%; display: flex; flex-direction: column; background: #0f172a; color: #f8fafc; }
+.presenter-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #1e293b; }
+.presenter-head button { background: transparent; color: inherit; border-color: #334155; }
+.presenter-clock { font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 700; }
+.presenter-pos { font-variant-numeric: tabular-nums; color: #94a3b8; }
+.presenter-wait { padding: 40px; text-align: center; color: #94a3b8; }
+.presenter-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 2fr 1fr; gap: 16px; padding: 16px; }
+.presenter-now { display: flex; flex-direction: column; min-height: 0; }
+.presenter-now h1 { margin: 0 0 12px; font-size: 26px; }
+.presenter-notes { flex: 1; overflow: auto; white-space: pre-wrap; font-size: 22px; line-height: 1.6; background: #1e293b; border-radius: 12px; padding: 16px; }
+.presenter-next { background: #1e293b; border-radius: 12px; padding: 16px; overflow: auto; }
+.presenter-next h2 { margin: 0 0 8px; font-size: 14px; color: #94a3b8; }
+.presenter-controls { display: flex; justify-content: center; gap: 12px; padding: 12px; border-top: 1px solid #1e293b; }
+.presenter-controls button { min-height: 48px; padding: 0 24px; font-size: 16px; gap: 6px; }
+.presenter-controls button:not(.primary) { background: transparent; color: inherit; border-color: #334155; }
+@media (max-width: 700px) { .presenter-body { grid-template-columns: 1fr; } }

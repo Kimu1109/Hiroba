@@ -418,4 +418,10 @@ export const notificationsApi = {
   read: (ids?: string[]) => call("POST", "/api/notifications/read", ids ? { ids } : {}),
 };
 
+export const notesApi = {
+  /** speaker notes per frame id (members only) */
+  list: (boardId: string) => call<{ notes: Record<string, string> }>("GET", `/api/boards/${encodeURIComponent(boardId)}/notes`),
+  save: (boardId: string, frameId: string, notes: string) => call("PUT", `/api/boards/${encodeURIComponent(boardId)}/notes/${encodeURIComponent(frameId)}`, { notes }),
+};
+
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));

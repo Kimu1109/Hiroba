@@ -50,6 +50,8 @@ interface Props {
   onFiles?(files: File[], at: { x: number; y: number }): void;
   apiRef: React.MutableRefObject<CanvasApi | null>;
   onStats(s: { rendered: number; mode: "dom" | "canvas" }): void;
+  /** the first copy of the board from the server has arrived (true at once for local boards) */
+  loaded?: boolean;
 }
 
 type Gesture =
@@ -295,9 +297,25 @@ export function BoardCanvas(p: Props) {
     };
   });
 
-  // initial view: URL hash > board initialView > fit
-  useEffect(() => {
-    const goHash = (animate: boolean) => {
+  /**
+   * Opening view: the whole board if it fits at half size or more; otherwise half size from its
+   * top-left corner (smaller would switch to the simplified low-zoom drawing, where text is not editable).
+   */
+  const openingView = useCallback(
+    (b: Rect) => {
+      const fit = camera.fitting(b, 48, 1);
+      if (fit.zoom >= 0.5) return fit;
+      const z = 0.5;
+      return { zoom: z, x: b.x - (camera.insets.left + 24) / z, y: b.y - (camera.insets.top + 24) / z };
+    },
+    [camera],
+  );
+  // initial view: URL hash > board initialView > the whole board. Decided once, when the
+  // board's content is there (at once for a board already in memory, else when the server's
+  // copy has arrived: a "#w=<id>" link needs that widget, initialView lives in the board).
+  const decided = useRef(false);
+  const goHash = useCallback(
+    (animate: boolean) => {
       const h = parseHash(location.hash);
       if (!h) return false;
       let to;
@@ -310,21 +328,26 @@ export function BoardCanvas(p: Props) {
       if (animate) camera.animateTo(to);
       else camera.set(to);
       return true;
-    };
-    if (!goHash(false)) {
-      const iv = store.meta.initialView;
-      if (iv) camera.set(camera.centeredOn(iv.x, iv.y, iv.zoom));
-      else {
-        // no saved view: show everything (a board made from a template does not start at 0,0)
-        const b = store.bounds();
-        if (b) camera.set(camera.fitting(b, 48, 1));
-      }
-    }
+    },
+    [camera, store],
+  );
+  useEffect(() => {
+    if (decided.current || (!p.loaded && !store.bounds())) return;
+    decided.current = true;
+    if (goHash(false)) return;
+    const iv = store.meta.initialView;
+    if (iv) return camera.set(camera.centeredOn(iv.x, iv.y, iv.zoom));
+    const b = store.bounds();
+    if (b) camera.set(openingView(b));
+  }, [p.loaded, camera, store, goHash, openingView]);
+
+  useEffect(() => {
     const onPop = () => goHash(true);
     window.addEventListener("popstate", onPop);
     // keep the URL in sync with the camera (replaceState, debounced)
     let t = 0;
     const off = camera.onChange(() => {
+      if (!decided.current) return; // keep a "#w=..." link until it has been followed
       clearTimeout(t);
       t = window.setTimeout(() => history.replaceState(null, "", camera.hashOverride ?? cameraHash(camera)), 400);
     });

@@ -10,7 +10,7 @@ import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
 import { runScenario } from "./scenarios.ts";
-import { api, errorMessage, moderationApi, publishApi, type Board, type PluginInfo, type Guest, type User } from "./api.ts";
+import { api, errorMessage, moderationApi, notesApi, publishApi, type Board, type PluginInfo, type Guest, type User } from "./api.ts";
 import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
@@ -22,6 +22,7 @@ import { ModerationDialog } from "./components/ModerationDialog.tsx";
 import { Minimap } from "./components/Minimap.tsx";
 import { Toc, tocFrames } from "./components/Toc.tsx";
 import { Presenter } from "./components/Presenter.tsx";
+import { presentChannel, type PresentMessage } from "./present-channel.ts";
 import { CommentsLayer, CommentsPanel, pinAt, useComments } from "./components/Comments.tsx";
 import { usePlugins } from "./components/PluginWidget.tsx";
 import { Reflow } from "./components/Reflow.tsx";
@@ -399,6 +400,71 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     camera.hashOverride = `#slide=${present + 1}`;
     history.replaceState(null, "", camera.hashOverride);
   }, [camera, present]);
+  // ---- presenter window (BroadcastChannel) and "watch together" (awareness) ----
+  const isMember = isMemberEditor || (board.role === "viewer" && !publicMode && !board.publishedView && !!user);
+  const [following, setFollowing] = useState<number | null>(null); // awareness client id of the presenter we follow
+  const aw = session.provider?.awareness ?? null;
+  const presentRef = useRef(present);
+  presentRef.current = present;
+  const slidesRef = useRef(slides);
+  slidesRef.current = slides;
+  // tell the presenter window, and everyone on the board, where we are (not while following someone)
+  useEffect(() => {
+    if (bench || following !== null) return;
+    const ch = presentChannel(board.id);
+    const state = () =>
+      presentRef.current === null
+        ? ({ type: "ended" } as const)
+        : ({ type: "state", index: presentRef.current, slides: slidesRef.current.map((f) => ({ id: f.id, title: String(f.props.title ?? "") })) } as const);
+    ch.postMessage(state());
+    aw?.setLocalStateField("presenting", present === null ? null : { frameId: slides[present]?.id ?? null, index: present });
+    const onMsg = (e: MessageEvent<PresentMessage>) => {
+      const m = e.data;
+      if (m.type === "hello") ch.postMessage(state());
+      else if (m.type === "go" && presentRef.current !== null) setPresent(Math.max(0, Math.min(slidesRef.current.length - 1, m.index)));
+      else if (m.type === "exit") endPresentation();
+    };
+    ch.addEventListener("message", onMsg);
+    return () => {
+      ch.removeEventListener("message", onMsg);
+      ch.close();
+    };
+  }, [board.id, bench, present, slides, following, aw, endPresentation]);
+  useEffect(() => () => aw?.setLocalStateField("presenting", null), [aw]);
+  // who else is presenting right now
+  const [presenters, setPresenters] = useState<{ client: number; name: string; frameId: string | null }[]>([]);
+  useEffect(() => {
+    if (!aw) return;
+    const read = () => {
+      const out: { client: number; name: string; frameId: string | null }[] = [];
+      aw.getStates().forEach((st, client) => {
+        const p = st.presenting as { frameId: string | null } | null | undefined;
+        if (client !== aw.clientID && p) out.push({ client, name: String((st.user as { name?: string } | undefined)?.name ?? "誰か"), frameId: p.frameId });
+      });
+      setPresenters(out);
+    };
+    read();
+    aw.on("change", read);
+    return () => aw.off("change", read);
+  }, [aw]);
+  // following: our slide is the presenter's slide; when they stop, so do we
+  const followed = following === null ? null : presenters.find((p) => p.client === following);
+  useEffect(() => {
+    if (following === null) return;
+    if (!followed) {
+      setFollowing(null);
+      endPresentation();
+      return;
+    }
+    const i = slides.findIndex((f) => f.id === followed.frameId);
+    if (i >= 0) setPresent(i);
+  }, [following, followed?.frameId, followed === undefined, slides]); // eslint-disable-line react-hooks/exhaustive-deps
+  const leaveFollow = useCallback(() => {
+    setFollowing(null);
+    endPresentation();
+  }, [endPresentation]);
+  const openPresenterWindow = () => window.open(`/b/${board.id}/presenter`, `hiroba-presenter-${board.id}`, "width=980,height=640");
+
   // a "#slide=N" link opens straight into the presentation, once the frames are there
   const slideLink = useRef(/^#slide=(\d+)$/.exec(location.hash)?.[1]);
   useEffect(() => {
@@ -434,6 +500,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         lodZoom={LOD_ZOOM}
         apiRef={apiRef}
         onStats={setStats}
+        loaded={status !== "connecting"}
         assetsUrl={config?.assetsUrl ?? ""}
         onFiles={canEdit && !viewMode && canAddImages ? insertImages : undefined}
       />
@@ -665,7 +732,34 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           />
         </>
       )}
-      {present !== null && <Presenter slides={slides} index={present} camera={camera} onIndex={setPresent} onExit={endPresentation} />}
+      {present !== null && (
+        <Presenter
+          slides={slides}
+          index={present}
+          camera={camera}
+          onIndex={following === null ? setPresent : () => {}}
+          onExit={following === null ? endPresentation : leaveFollow}
+          following={followed?.name ?? null}
+          onPresenterWindow={following === null && isMember && user ? openPresenterWindow : undefined}
+        />
+      )}
+      {present === null && presenters.length > 0 && !reflow && (
+        <div className="present-invite" role="status">
+          <Ico icon={IconPresentation} />
+          <span>{presenters[0]!.name} さんが発表しています</span>
+          <button
+            className="primary"
+            onClick={() => {
+              setFollowing(presenters[0]!.client);
+              setSelection(new Set());
+              const i = slides.findIndex((f) => f.id === presenters[0]!.frameId);
+              setPresent(Math.max(0, i));
+            }}
+          >
+            一緒に見る
+          </button>
+        </div>
+      )}
       {minimapOpen && <Minimap store={store} camera={camera} />}
       {tocOpen && (
         <Toc
@@ -769,6 +863,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
                 />
                 目次に表示
               </label>
+              {isMemberEditor && !publicMode && !bench && <SlideNotes boardId={board.id} frameId={one.id} onEvent={session.onEvent} />}
             </>
           )}
           {one?.type === "image" && (
@@ -1017,3 +1112,38 @@ function EmbedEditor({ w, store, embedHosts }: { w: WidgetData; store: Session["
     </>
   );
 }
+
+/** Speaker notes for a frame (members only; kept on the server, not in the board). */
+function SlideNotes({ boardId, frameId, onEvent }: { boardId: string; frameId: string; onEvent: Session["onEvent"] }) {
+  const [notes, setNotes] = useState<Record<string, string> | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const load = useCallback(() => notesApi.list(boardId).then((r) => setNotes(r.notes), (e) => setError(errorMessage(e))), [boardId]);
+  useEffect(() => void load(), [load]);
+  useEffect(() => onEvent((e) => e.type === "notes" && void load()), [onEvent, load]);
+  useEffect(() => setDraft(notes?.[frameId] ?? ""), [notes, frameId]);
+  if (!notes) return null;
+  return (
+    <label className="field slide-notes">
+      発表者メモ (メンバーだけに見える)
+      <textarea
+        value={draft}
+        rows={4}
+        maxLength={5000}
+        placeholder="プレゼンの発表者画面に表示されます"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={async () => {
+          if (draft === (notes[frameId] ?? "")) return;
+          try {
+            await notesApi.save(boardId, frameId, draft);
+            setNotes({ ...notes, [frameId]: draft });
+          } catch (e) {
+            setError(errorMessage(e));
+          }
+        }}
+      />
+      {error && <span className="error small">{error}</span>}
+    </label>
+  );
+}
+
