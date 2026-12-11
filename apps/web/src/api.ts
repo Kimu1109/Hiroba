@@ -391,6 +391,19 @@ export interface PluginInfo {
   enabled: boolean;
 }
 
+export interface CatalogEntry {
+  catalog: string;
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  url: string;
+  sha256: string;
+  /** installed version, if any */
+  installed: string | null;
+  update: boolean;
+}
+
 export const pluginsApi = {
   list: () => call<{ plugins: PluginInfo[] }>("GET", "/api/plugins"),
   adminList: () => call<{ plugins: (PluginInfo & { installedAt: string; size: number })[] }>("GET", "/api/admin/plugins"),
@@ -400,6 +413,11 @@ export const pluginsApi = {
     return call<{ plugin: PluginInfo }>("POST", "/api/admin/plugins", f);
   },
   setEnabled: (id: string, enabled: boolean) => call("PATCH", `/api/admin/plugins/${encodeURIComponent(id)}`, { enabled }),
+  catalogs: () => call<{ catalogs: string[] }>("GET", "/api/admin/plugin-catalogs"),
+  setCatalogs: (catalogs: string[]) => call<{ catalogs: string[] }>("PUT", "/api/admin/plugin-catalogs", { catalogs }),
+  catalog: () => call<{ entries: CatalogEntry[]; errors: { catalog: string; message: string }[] }>("GET", "/api/admin/plugin-catalog"),
+  installUrl: (b: { url: string; sha256?: string; id?: string }) => call<{ plugin: PluginInfo }>("POST", "/api/admin/plugins/install-url", b),
+  downloadUrl: (id: string) => `/api/admin/plugins/${encodeURIComponent(id)}/download`,
   remove: (id: string) => call("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`),
 };
 

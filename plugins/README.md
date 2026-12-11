@@ -43,3 +43,28 @@ addEventListener("message", (e) => {
 parent.postMessage({ api: API, type: "ready" }, "*");
 function save() { parent.postMessage({ api: API, type: "setData", data }, "*"); }
 ```
+
+## 配布する (カタログ)
+
+zip をウェブに置き、その一覧 (カタログ) を JSON で公開すると、各サーバーの管理者は **管理画面 → プラグイン → カタログ** にその URL を登録して、一覧から導入・更新できます。
+
+```json
+{
+  "name": "○○のプラグイン集",
+  "plugins": [
+    {
+      "id": "vote",
+      "name": "投票",
+      "description": "選択肢を並べて、クリックで投票",
+      "version": "1.1.0",
+      "url": "vote-1.1.0.zip",
+      "sha256": "zip ファイルの SHA-256 (16 進 64 文字)"
+    }
+  ]
+}
+```
+
+- `url` はカタログからの相対 URL でもよい。カタログと zip は https で公開する
+- `sha256` は必須。導入時に取得した zip と照合し、一致しなければ導入しない (配布元のファイルがすり替えられても入らない)。`sha256sum vote-1.1.0.zip` などで求める
+- 導入済みのプラグインは管理画面の書き出しボタンで zip にできる (応答ヘッダー `X-Plugin-SHA256` にその SHA-256)
+- 同じ `id` で `version` を上げると、管理画面に「更新あり」と表示される

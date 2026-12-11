@@ -113,6 +113,18 @@ await M.locator(".topbar").waitFor();
 await O.locator(".topbar").waitFor();
 ok("others can watch together: they follow the presenter's slides and leave when it ends");
 
+// ---- plugin distribution: catalogs are listed with a readable error when unreachable ----
+await O.goto(`${URL}/admin`);
+await O.getByRole("tab", { name: "プラグイン" }).click();
+await O.getByLabel("カタログの URL").fill("https://plugins.invalid/hiroba-catalog.json");
+await O.getByRole("button", { name: "カタログを保存" }).click();
+await O.locator(".plugin-catalogs .error", { hasText: "plugins.invalid" }).waitFor();
+await O.reload();
+await O.getByRole("tab", { name: "プラグイン" }).click();
+await O.waitForFunction(() => document.querySelector('textarea[aria-label="カタログの URL"]')?.value === "https://plugins.invalid/hiroba-catalog.json");
+await shot(O, "m6-3-plugin-catalogs");
+ok("the admin keeps a list of plugin catalogs; an unreachable one is reported, not fatal");
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;

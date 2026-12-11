@@ -1,7 +1,7 @@
 /** /admin: instance administration (admins only). */
 import { useCallback, useEffect, useState } from "react";
-import { IconCopy, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
-import { adminApi, errorMessage, moderationApi, pluginsApi, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
+import { IconCopy, IconDownload, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
+import { adminApi, errorMessage, moderationApi, pluginsApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps } from "../router.ts";
 import { UserMenu } from "../components/UserMenu.tsx";
@@ -366,6 +366,9 @@ function PluginsTab({ onError }: { onError(e: string): void }) {
           }}
         />
       </label>
+      <UrlInstall onDone={load} onError={onError} />
+      <Catalogs onDone={load} onError={onError} installed={list ?? []} />
+      <h3>導入済み</h3>
       {list === null ? (
         <p className="muted">読み込み中…</p>
       ) : list.length === 0 ? (
@@ -382,6 +385,9 @@ function PluginsTab({ onError }: { onError(e: string): void }) {
                 </span>
               </span>
               <span className="row">
+                <a className="button" href={pluginsApi.downloadUrl(p.id)} download title="zip で書き出す (共有・カタログ用)" aria-label={`${p.name} を書き出す`}>
+                  <Ico icon={IconDownload} size={16} />
+                </a>
                 <button onClick={() => act(() => pluginsApi.setEnabled(p.id, !p.enabled))} disabled={busy}>
                   {p.enabled ? "無効にする" : "有効にする"}
                 </button>
@@ -394,6 +400,117 @@ function PluginsTab({ onError }: { onError(e: string): void }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/** Install from a URL (with an optional SHA-256 to check the download against). */
+function UrlInstall({ onDone, onError }: { onDone(): void; onError(e: string): void }) {
+  const [url, setUrl] = useState("");
+  const [sha256, setSha] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="plugin-url"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        onError("");
+        try {
+          await pluginsApi.installUrl({ url: url.trim(), ...(sha256.trim() ? { sha256: sha256.trim() } : {}) });
+          setUrl("");
+          setSha("");
+          onDone();
+        } catch (err) {
+          onError(errorMessage(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… (プラグインの zip)" required aria-label="プラグインの URL" />
+      <input value={sha256} onChange={(e) => setSha(e.target.value)} placeholder="SHA-256 (任意: 指定すると一致しないときは導入しない)" pattern="[0-9a-fA-F]{64}" aria-label="SHA-256" />
+      <button disabled={busy}>{busy ? "取得中…" : "URL から追加"}</button>
+    </form>
+  );
+}
+
+/** Catalogs: lists of plugins (with pinned SHA-256) the admin trusts; install and update from them. */
+function Catalogs({ onDone, onError, installed }: { onDone(): void; onError(e: string): void; installed: PluginInfo[] }) {
+  const [urls, setUrls] = useState<string | null>(null);
+  const [entries, setEntries] = useState<CatalogEntry[] | null>(null);
+  const [errors, setErrors] = useState<{ catalog: string; message: string }[]>([]);
+  const [busy, setBusy] = useState("");
+  const loadCatalog = useCallback(() => {
+    pluginsApi.catalog().then((r) => (setEntries(r.entries), setErrors(r.errors)), (e) => onError(errorMessage(e)));
+  }, [onError]);
+  useEffect(() => {
+    pluginsApi.catalogs().then((r) => setUrls(r.catalogs.join("\n")), (e) => onError(errorMessage(e)));
+    loadCatalog();
+  }, [loadCatalog, onError, installed.length]);
+  const install = async (e: CatalogEntry) => {
+    setBusy(e.id);
+    onError("");
+    try {
+      await pluginsApi.installUrl({ url: e.url, sha256: e.sha256, id: e.id });
+      onDone();
+      loadCatalog();
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <section className="plugin-catalogs">
+      <h3>カタログ</h3>
+      <p className="small muted">カタログは、プラグインの一覧 (JSON) です。信頼できる配布元の URL だけを登録してください。カタログに書かれた SHA-256 と一致しない zip は導入しません。</p>
+      {urls !== null && (
+        <form
+          className="catalog-urls"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            onError("");
+            try {
+              await pluginsApi.setCatalogs(urls.split("\n").map((u) => u.trim()).filter(Boolean));
+              loadCatalog();
+            } catch (err) {
+              onError(errorMessage(err));
+            }
+          }}
+        >
+          <textarea value={urls} onChange={(e) => setUrls(e.target.value)} rows={2} placeholder="https://example.com/hiroba-plugins.json (1 行に 1 つ)" aria-label="カタログの URL" />
+          <button>カタログを保存</button>
+        </form>
+      )}
+      {errors.map((e) => (
+        <p key={e.catalog} className="error small">
+          {e.catalog}: {e.message}
+        </p>
+      ))}
+      {entries && entries.length > 0 && (
+        <ul className="list">
+          {entries.map((e) => (
+            <li key={`${e.catalog}-${e.id}`}>
+              <span>
+                <strong>{e.name}</strong> <span className="badge">{e.version}</span>
+                {e.update && <span className="badge">更新あり ({e.installed} → {e.version})</span>}
+                <br />
+                <span className="small muted">
+                  {e.catalog} · {e.description}
+                </span>
+              </span>
+              {e.installed && !e.update ? (
+                <span className="small muted">導入済み</span>
+              ) : (
+                <button className={e.update ? "primary" : ""} onClick={() => install(e)} disabled={!!busy}>
+                  {busy === e.id ? "導入中…" : e.update ? "更新する" : "導入する"}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

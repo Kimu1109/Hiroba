@@ -154,7 +154,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   templateRoutes(app, db, sync);
   commentRoutes(app, db, sync, secrets);
   publishRoutes(app, db, sync, secrets);
-  pluginRoutes(app, db);
+  pluginRoutes(app, db, config);
   notificationRoutes(app, db);
   noteRoutes(app, db, sync);
   oidcRoutes(app, db, auth, config);

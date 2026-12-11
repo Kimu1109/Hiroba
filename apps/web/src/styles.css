@@ -608,3 +608,8 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 @media (max-width: 700px) { .presenter-body { grid-template-columns: 1fr; } }
 .series-scope { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
 .series-scope legend { font-size: 13px; padding: 0 4px; }
+.plugin-url, .catalog-urls { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; }
+.plugin-url { margin-top: 10px; }
+.plugin-url input { flex: 1 1 260px; }
+.catalog-urls textarea { flex: 1 1 320px; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.plugin-catalogs h3, .admin-plugins h3 { margin: 16px 0 6px; font-size: 15px; }

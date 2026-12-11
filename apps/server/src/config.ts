@@ -43,6 +43,8 @@ export interface Config {
   oidc: OidcConfig | null;
   /** Google Calendar sync (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET); null = off. */
   google: { clientId: string; clientSecret: string } | null;
+  /** plugin catalogs offered on the admin page until the admin edits the list (PLUGIN_CATALOGS, comma separated) */
+  pluginCatalogs: string[];
   /** Tests only (never from the environment): */
   /** let link previews and CalDAV reach loopback / private addresses */
   allowPrivateFetch?: boolean;
@@ -78,6 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     log: bool(env.LOG, true),
     appSecret: env.APP_SECRET ?? "",
     embedHosts: parseHostList(env.EMBED_ALLOWED_HOSTS),
+    pluginCatalogs: (env.PLUGIN_CATALOGS ?? "").split(",").map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)),
     google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null,
     oidc:
       env.OIDC_ISSUER && env.OIDC_CLIENT_ID

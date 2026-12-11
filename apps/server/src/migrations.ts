@@ -422,4 +422,12 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "0014_plugin_sources",
+    sql: `
+      -- where an installed plugin came from (a catalog or a URL), for update checks (M6)
+      ALTER TABLE plugins ADD COLUMN source_url text;
+      ALTER TABLE plugins ADD COLUMN source_sha256 text;
+    `,
+  },
 ];
