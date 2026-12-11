@@ -79,6 +79,8 @@ jobs:
       - name: One-container setup (built-in database)
         run: |
           docker compose down -v
+          # the previous stack's ports can take a moment to be released
+          for i in $(seq 1 30); do ss -ltn | grep -qE ':(80|443) ' || break; sleep 1; done
           printf 'HIROBA_DOMAIN=localhost\nCOMPOSE_FILE=docker-compose.lite.yml\n' > .env
           docker compose up -d --no-build
           for i in $(seq 1 60); do
