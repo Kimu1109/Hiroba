@@ -10,7 +10,8 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://hiroba:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/hiroba
-      PUBLIC_URL: https://${HIROBA_DOMAIN:?set HIROBA_DOMAIN in .env}
+      # the address people open; set PUBLIC_URL instead to serve under a path (https://example.com/hiroba)
+      PUBLIC_URL: ${PUBLIC_URL:-https://${HIROBA_DOMAIN:?set HIROBA_DOMAIN (or PUBLIC_URL) in .env}}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
       ASSETS_URL: ${ASSETS_URL:-}
@@ -58,7 +59,7 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      HIROBA_DOMAIN: ${HIROBA_DOMAIN}
+      HIROBA_DOMAIN: ${HIROBA_DOMAIN:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
       IMPORT_MAX_MB: ${IMPORT_MAX_MB:-200}
     volumes:

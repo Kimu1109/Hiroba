@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { boardOutline, docFromState } from "@hiroba/shared";
 import type { Config } from "../config.ts";
+import { appHtml } from "../base.ts";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
 import { boardAccess, type BoardRow } from "../access.ts";
@@ -49,7 +50,8 @@ export function publicRoutes(app: FastifyInstance, db: Db, sync: Sync, config: C
 
   async function template(): Promise<string | null> {
     if (!config.webDist) return null;
-    return readFile(join(config.webDist, "index.html"), "utf8").catch(() => null); // small; re-read so rebuilds show up
+    const html = await readFile(join(config.webDist, "index.html"), "utf8").catch(() => null); // small; re-read so rebuilds show up
+    return html && appHtml(html, config.basePath);
   }
 
   async function sendPage(reply: FastifyReply, b: BoardRow, path: string) {

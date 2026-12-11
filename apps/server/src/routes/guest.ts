@@ -18,7 +18,7 @@ export function guestRoutes(app: FastifyInstance, guests: Guests, secrets: Secre
     if (req.guest) return { guest: req.guest };
     if (!creating.take(req.ip)) fail(429, "too_many_guests", "しばらく待ってから試してください");
     const { guest, token } = await guests.create(secrets.ipHash(req.ip));
-    reply.setCookie(GUEST_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: config.secureCookies, path: "/", maxAge: GUEST_DAYS * 86400 });
+    reply.setCookie(GUEST_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: config.secureCookies, path: config.basePath || "/", maxAge: GUEST_DAYS * 86400 });
     return { guest };
   });
 

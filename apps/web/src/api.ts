@@ -1,4 +1,5 @@
 /** Typed client for the Hiroba REST API. */
+import { appUrl } from "./base.ts";
 export type BoardRole = "owner" | "editor" | "viewer" | "guest";
 
 /** What anonymous guests may do on a public-edit board (D16). */
@@ -81,7 +82,7 @@ export class ApiError extends Error {
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const isForm = body instanceof FormData;
-  const res = await fetch(path, {
+  const res = await fetch(appUrl(path), {
     method,
     credentials: "same-origin",
     headers: {
@@ -209,7 +210,7 @@ export const boardApi = {
       : call<{ event?: CalendarEvent }>("POST", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events`, e),
   deleteEvent: (boardId: string, calId: string, id: string, scope: "this" | "following" = "this") =>
     call("DELETE", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}${scope === "following" ? "?scope=following" : ""}`),
-  icsUrl: (boardId: string, calId: string) => `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/export.ics`,
+  icsUrl: (boardId: string, calId: string) => appUrl(`/api/boards/${enc(boardId)}/calendars/${enc(calId)}/export.ics`),
 
   snapshots: (boardId: string) => call<{ snapshots: Snapshot[] }>("GET", `/api/boards/${enc(boardId)}/snapshots`),
   saveSnapshot: (boardId: string, label: string) => call("POST", `/api/boards/${enc(boardId)}/snapshots`, { label }),
@@ -375,7 +376,7 @@ export const publishApi = {
   publish: (boardId: string) => call<{ board: Board }>("POST", `/api/boards/${encodeURIComponent(boardId)}/publish`),
   /** the published document (a Yjs update) */
   async state(boardId: string): Promise<Uint8Array> {
-    const r = await fetch(`/api/boards/${encodeURIComponent(boardId)}/published`, { credentials: "same-origin" });
+    const r = await fetch(appUrl(`/api/boards/${encodeURIComponent(boardId)}/published`), { credentials: "same-origin" });
     if (!r.ok) throw new ApiError(r.status, "not_published", r.status === 404 ? "まだ公開されていません" : `HTTP ${r.status}`);
     return new Uint8Array(await r.arrayBuffer());
   },
@@ -417,7 +418,7 @@ export const pluginsApi = {
   setCatalogs: (catalogs: string[]) => call<{ catalogs: string[] }>("PUT", "/api/admin/plugin-catalogs", { catalogs }),
   catalog: () => call<{ entries: CatalogEntry[]; errors: { catalog: string; message: string }[] }>("GET", "/api/admin/plugin-catalog"),
   installUrl: (b: { url: string; sha256?: string; id?: string }) => call<{ plugin: PluginInfo }>("POST", "/api/admin/plugins/install-url", b),
-  downloadUrl: (id: string) => `/api/admin/plugins/${encodeURIComponent(id)}/download`,
+  downloadUrl: (id: string) => appUrl(`/api/admin/plugins/${encodeURIComponent(id)}/download`),
   remove: (id: string) => call("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`),
 };
 

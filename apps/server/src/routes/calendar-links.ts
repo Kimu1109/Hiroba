@@ -128,8 +128,8 @@ export function calendarLinkRoutes(app: FastifyInstance, db: Db, cal: CalendarSy
           [state],
         )
       : [];
-    if (!row) return reply.redirect("/boards?calendar_error=expired");
-    const back = (status: string) => reply.redirect(`${row.data.next}${row.data.next.includes("?") ? "&" : "?"}calendar=${status}`);
+    if (!row) return reply.redirect(`${config.basePath}/boards?calendar_error=expired`);
+    const back = (status: string) => reply.redirect(`${config.basePath}${row.data.next}${row.data.next.includes("?") ? "&" : "?"}calendar=${status}`);
     // the same person who started must finish (their session cookie came back with the redirect)
     if (!user || user.id !== row.data.userId) return back("wrong_user");
     if (typeof q.error === "string" || typeof q.code !== "string") return back("cancelled");

@@ -65,6 +65,7 @@ import {
   IconZoomScan,
 } from "@tabler/icons-react";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
+import { appPath, appUrl } from "./base.ts";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -463,7 +464,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     setFollowing(null);
     endPresentation();
   }, [endPresentation]);
-  const openPresenterWindow = () => window.open(`/b/${board.id}/presenter`, `hiroba-presenter-${board.id}`, "width=980,height=640");
+  const openPresenterWindow = () => window.open(appUrl(`/b/${board.id}/presenter`), `hiroba-presenter-${board.id}`, "width=980,height=640");
 
   // a "#slide=N" link opens straight into the presentation, once the frames are there
   const slideLink = useRef(/^#slide=(\d+)$/.exec(location.hash)?.[1]);
@@ -626,7 +627,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           </button>
         )}
         {!bench && !user && (
-          <a className="button" aria-label="ログイン" {...linkProps(`/login?next=${encodeURIComponent(location.pathname)}`)}>
+          <a className="button" aria-label="ログイン" {...linkProps(`/login?next=${encodeURIComponent(appPath())}`)}>
             <Ico icon={IconLogin} />
             <span className="long">ログイン</span>
           </a>

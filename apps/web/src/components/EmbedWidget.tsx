@@ -14,6 +14,7 @@ import { useServerConfig } from "../auth.tsx";
 import { useStore } from "../richtext.tsx";
 import { Ico, TOOL_ICONS } from "../icons.tsx";
 import { IconExternalLink, IconPlayerPlay } from "@tabler/icons-react";
+import { appUrl } from "../base.ts";
 
 const cache = new Map<string, Promise<LinkPreview>>();
 function preview(url: string): Promise<LinkPreview> {
@@ -96,7 +97,7 @@ function LinkCard({ url, link }: { url: string; link: boolean }) {
   const title = p?.title || (failed || p ? url : "読み込み中…");
   const body = (
     <>
-      {p?.image && <img className="embed-img" src={p.image} alt="" loading="lazy" draggable={false} />}
+      {p?.image && <img className="embed-img" src={appUrl(p.image)} alt="" loading="lazy" draggable={false} />}
       <div className="embed-text">
         <strong className="embed-title">{title}</strong>
         {p?.description && <p className="embed-desc">{p.description}</p>}

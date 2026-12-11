@@ -54,6 +54,17 @@ docker compose up -d
 `https://<HIROBA_DOMAIN>/` を開き、最初のアカウントを作成します (このアカウントが管理者になります)。
 HTTPS の証明書は Caddy が自動で取得・更新します (サーバーのポート 80 と 443 を開けておいてください)。
 
+### nginx・Apache の後ろで動かす / パスの下で公開する
+
+すでに nginx や Apache が動いているサーバーでは、Caddy の代わりにそれらからアプリへつなげます。`https://example.com/hiroba/` のように、パスの下で公開することもできます。`.env` に次のように書きます。
+
+```ini
+COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml
+PUBLIC_URL=https://example.com/hiroba
+```
+
+アプリは `127.0.0.1:3000` で待ち受けるので、プロキシからそこへ転送します。WebSocket を通す設定が必要です。nginx と Apache の設定例は [`deploy/`](deploy/)、手順と注意点は [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) にあります。
+
 - 新規登録は既定で閉じています。招待リンクを受け取った人は、そのリンクから登録できます。誰でも登録できるようにするには `.env` で `ALLOW_SIGNUP=true` にするか、管理画面 (`/admin` → 設定) で切り替えます。管理画面からユーザーを追加し、パスワード設定リンクを渡すこともできます。
 - 手元で試すだけなら `HIROBA_DOMAIN=localhost` で動きます (ブラウザに証明書の警告が出ます)。
 
@@ -69,6 +80,7 @@ HTTPS の証明書は Caddy が自動で取得・更新します (サーバー�
 | `NG_WORDS` | ゲストの名前に使わせない言葉 |
 | `APP_SECRET` | IP アドレスのハッシュと、外部カレンダーの認証情報の暗号化に使う鍵。未設定なら自動で作ってデータベースに保存 |
 | `IMPORT_MAX_MB` | 読み込めるボードの .zip の大きさ (既定 200MB) |
+| `PUBLIC_URL` | 利用者が開く URL。`HIROBA_DOMAIN` から決まる `https://<ドメイン>` 以外にするとき (パスの下で公開するときなど) |
 | `PLUGIN_CATALOGS` | 管理画面に最初から出しておくプラグインのカタログ (https の URL、カンマ区切り)。管理画面で変えるとそちらが優先 |
 
 ### バックアップと復元

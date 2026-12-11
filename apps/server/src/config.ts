@@ -1,6 +1,7 @@
 /** Server configuration from environment variables (see .env.example). */
 import { resolve } from "node:path";
 import { parseHostList } from "@hiroba/shared";
+import { basePathOf } from "./base.ts";
 
 export interface OidcConfig {
   issuer: string;
@@ -16,8 +17,10 @@ export interface OidcConfig {
 export interface Config {
   port: number;
   host: string;
-  /** Public origin, e.g. https://hiroba.example.com (used for invite URLs and the Origin check). */
+  /** Public address, e.g. https://hiroba.example.com or https://example.com/hiroba (invite URLs, the Origin check). */
   publicUrl: string;
+  /** The path part of publicUrl ("" at the root, else e.g. "/hiroba"): every page, API and asset lives under it (D52). */
+  basePath: string;
   /** postgres://... (a PostgreSQL server) or pglite:<dir> (built in, no server); default pglite:DATA_DIR/db */
   databaseUrl: string;
   /** Where uploaded images are stored. */
@@ -69,6 +72,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     host: env.HOST ?? "0.0.0.0",
     publicUrl,
+    basePath: basePathOf(publicUrl),
     databaseUrl,
     dataDir: resolve(env.DATA_DIR ?? "./data"),
     webDist: env.WEB_DIST ? resolve(env.WEB_DIST) : "",

@@ -4,6 +4,7 @@ import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
 import { IconKey } from "@tabler/icons-react";
+import { appUrl } from "../base.ts";
 
 const SSO_ERRORS: Record<string, string> = {
   cancelled: "ログインが取り消されました",
@@ -94,7 +95,7 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
         {sso && !setup && (
           <>
             <div className="or">または</div>
-            <a className="button sso-btn" href={`/api/auth/oidc/start?next=${encodeURIComponent(target)}`}>
+            <a className="button sso-btn" href={appUrl(`/api/auth/oidc/start?next=${encodeURIComponent(target)}`)}>
               <Ico icon={IconKey} />
               {sso.name} でログイン
             </a>

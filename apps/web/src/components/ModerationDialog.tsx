@@ -4,6 +4,7 @@ import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconWorldD
 import { errorMessage, moderationApi, templatesApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
 import { Ico } from "../icons.tsx";
 import { navigate } from "../router.ts";
+import { appUrl } from "../base.ts";
 
 const ago = (iso: string) => {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -193,13 +194,13 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
               ボードの中身 (ウィジェット・チャット・カレンダーの予定・画像) を 1 つの .zip にまとめて保存します。
               ボード一覧の「読み込む」から、このサーバーや別の Hiroba に新しいボードとして取り込めます。
             </p>
-            <a className="button primary" href={`/api/boards/${board.id}/export`} download>
+            <a className="button primary" href={appUrl(`/api/boards/${board.id}/export`)} download>
               <Ico icon={IconDownload} />
               .zip で書き出す
             </a>
             <p className="small muted">共有の設定・メンバー・締め出し・履歴は含まれません。チャットの発言者は名前だけが残ります。</p>
             <hr />
-            <a className="button" href={`/api/boards/${board.id}/static`} download>
+            <a className="button" href={appUrl(`/api/boards/${board.id}/static`)} download>
               <Ico icon={IconWorldDownload} />
               静的サイトとして書き出す (.zip)
             </a>

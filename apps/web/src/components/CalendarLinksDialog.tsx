@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { IconAlertTriangle, IconBrandApple, IconBrandGoogle, IconCloud, IconRefresh, IconUnlink, IconX } from "@tabler/icons-react";
 import { calendarLinksApi, errorMessage, type CalendarLink } from "../api.ts";
 import { Ico } from "../icons.tsx";
+import { appPath } from "../base.ts";
 
 const PRIVACY: Record<CalendarLink["privacyMode"], string> = {
   full: "すべて見せる",
@@ -133,7 +134,7 @@ export function CalendarLinksDialog({ boardId, calId, onClose, onChanged }: { bo
               <button
                 onClick={() =>
                   act("google", async () => {
-                    const { url } = await calendarLinksApi.googleStart(boardId, calId, location.pathname);
+                    const { url } = await calendarLinksApi.googleStart(boardId, calId, appPath());
                     location.href = url;
                   })
                 }

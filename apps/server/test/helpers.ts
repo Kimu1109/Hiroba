@@ -1,4 +1,5 @@
 /** Test harness: a real server on a throwaway PostgreSQL database. */
+import { basePathOf } from "../src/base.ts";
 import pg from "pg";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -58,8 +59,10 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     google: null,
     calendarPollMs: 0,
     calendarPushDelayMs: -1,
+    basePath: "",
     ...over,
   };
+  if (over.basePath === undefined) config.basePath = basePathOf(config.publicUrl);
   const t: TestServer = {
     server: null as unknown as HirobaServer,
     http: "",

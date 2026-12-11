@@ -3,7 +3,10 @@ import react from "@vitejs/plugin-react";
 
 const api = process.env.HIROBA_API ?? "http://localhost:3000";
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // built files refer to each other relatively, so the app can be served under any path
+  // (PUBLIC_URL=https://example.com/hiroba): the server points index.html at the right place (D52)
+  base: command === "build" ? "./" : "/",
   plugins: [react()],
   // "assets/" is the server's image path; keep the build output apart
   build: { assetsDir: "static" },
@@ -18,4 +21,4 @@ export default defineConfig({
     },
   },
   preview: { host: true, port: 4173 },
-});
+}));

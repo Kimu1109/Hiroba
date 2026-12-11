@@ -93,3 +93,29 @@ jobs:
       - name: Logs on failure (one container)
         if: failure()
         run: docker compose logs --tail 100
+      - name: Behind nginx under a path (deploy/nginx.conf, /hiroba)
+        run: |
+          docker compose down -v
+          for i in $(seq 1 30); do ss -ltn | grep -qE ':(80|443|3000) ' || break; sleep 1; done
+          printf 'COMPOSE_FILE=docker-compose.lite.yml:docker-compose.proxy.yml\nPUBLIC_URL=http://localhost:8080/hiroba\n' > .env
+          docker compose up -d --no-build
+          test "$(docker compose ps --services)" = app
+          # the example config, inside a minimal nginx.conf listening on 8080
+          { echo 'events {}'; echo 'http {'; sed -n '/^map/,/^}/p' deploy/nginx.conf
+            echo 'server { listen 8080;'; sed -n '/location = \/hiroba/,/^# }/p' deploy/nginx.conf | grep -v '^# }'; echo '} }'; } > "$RUNNER_TEMP/nginx.conf"
+          docker run -d --name proxy --network host -v "$RUNNER_TEMP/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:alpine
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/hiroba/healthz; then echo; break; fi
+            sleep 2
+          done
+          curl -sf http://localhost:8080/hiroba/healthz
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://localhost:8080/hiroba)" = http://localhost:8080/hiroba/
+          curl -sf http://localhost:8080/hiroba/boards | grep -q 'src="/hiroba/static/'
+          js=$(curl -sf http://localhost:8080/hiroba/boards | grep -o '/hiroba/static/[^"]*\.js' | head -1)
+          curl -sf -o /dev/null "http://localhost:8080$js"
+          curl -sf http://localhost:8080/hiroba/api/me | grep -q '"assetsUrl":"/hiroba"'
+      - name: Logs on failure (behind nginx)
+        if: failure()
+        run: |
+          docker compose logs --tail 100
+          docker logs proxy || true

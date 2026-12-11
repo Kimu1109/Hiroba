@@ -47,7 +47,7 @@ export function oidcRoutes(app: FastifyInstance, db: Db, auth: Auth, config: Con
     return discovered;
   };
 
-  const back = (reply: FastifyReply, error: string) => reply.redirect(`/login?sso_error=${encodeURIComponent(error)}`);
+  const back = (reply: FastifyReply, error: string) => reply.redirect(`${config.basePath}/login?sso_error=${encodeURIComponent(error)}`);
 
   app.get("/api/auth/oidc/start", async (req, reply) => {
     const next = safeNext((req.query as { next?: unknown }).next);
@@ -66,7 +66,7 @@ export function oidcRoutes(app: FastifyInstance, db: Db, auth: Auth, config: Con
       `INSERT INTO oauth_states (state, kind, data, code_verifier, expires_at) VALUES ($1, 'oidc', $2, $3, now() + interval '${TTL_MIN} minutes')`,
       [state, JSON.stringify({ nonce, next }), verifier],
     );
-    reply.setCookie(STATE_COOKIE, state, { httpOnly: true, sameSite: "lax", secure: config.secureCookies, path: "/api/auth/oidc", maxAge: TTL_MIN * 60 });
+    reply.setCookie(STATE_COOKIE, state, { httpOnly: true, sameSite: "lax", secure: config.secureCookies, path: `${config.basePath}/api/auth/oidc`, maxAge: TTL_MIN * 60 });
     const url = client.buildAuthorizationUrl(cfg, {
       redirect_uri: redirectUri,
       scope: o.scopes,
@@ -82,7 +82,7 @@ export function oidcRoutes(app: FastifyInstance, db: Db, auth: Auth, config: Con
     const q = req.query as { state?: unknown; error?: unknown };
     const state = typeof q.state === "string" ? q.state : "";
     const cookieState = req.cookies[STATE_COOKIE];
-    reply.clearCookie(STATE_COOKIE, { path: "/api/auth/oidc" });
+    reply.clearCookie(STATE_COOKIE, { path: `${config.basePath}/api/auth/oidc` });
     if (typeof q.error === "string") return back(reply, q.error === "access_denied" ? "cancelled" : "provider_error");
     if (!state || state !== cookieState) return back(reply, "state_mismatch");
     const [row] = await db.query<{ data: { nonce: string; next: string }; code_verifier: string }>(
@@ -94,7 +94,8 @@ export function oidcRoutes(app: FastifyInstance, db: Db, auth: Auth, config: Con
     let claims: client.IDToken;
     try {
       const cfg = await configuration();
-      const current = new URL(req.url, config.publicUrl);
+      // (req.url has the base path taken off; the provider redirected to PUBLIC_URL + path)
+      const current = new URL(config.publicUrl + req.url);
       const tokens = await client.authorizationCodeGrant(cfg, current, {
         pkceCodeVerifier: row.code_verifier,
         expectedState: state,
@@ -143,9 +144,9 @@ export function oidcRoutes(app: FastifyInstance, db: Db, auth: Auth, config: Con
       httpOnly: true,
       sameSite: "lax",
       secure: config.secureCookies,
-      path: "/",
+      path: config.basePath || "/",
       maxAge: SESSION_DAYS * 86400,
     });
-    return reply.redirect(safeNext(row.data.next));
+    return reply.redirect(config.basePath + safeNext(row.data.next));
   });
 }

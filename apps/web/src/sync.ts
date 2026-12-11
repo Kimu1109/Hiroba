@@ -9,6 +9,7 @@
  * to clients that bypass the UI's own permission checks, or on races).
  */
 import { HocuspocusProvider } from "@hocuspocus/provider";
+import { BASE } from "./base.ts";
 import * as Y from "yjs";
 import { BoardStore } from "./store.ts";
 
@@ -30,7 +31,7 @@ export interface SessionOptions {
   onAuthFailed?(reason: string): void;
 }
 
-export const syncUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/sync`;
+export const syncUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${BASE}/sync`;
 
 /** A push message from the server (chat, calendar changes). */
 export interface ServerEvent {

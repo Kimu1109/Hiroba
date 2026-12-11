@@ -1,0 +1,15 @@
+# Behind your own reverse proxy (nginx, Apache, ...) instead of the bundled Caddy.
+# Add this file after the stack you use, in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml        (with PostgreSQL)
+#   COMPOSE_FILE=docker-compose.lite.yml:docker-compose.proxy.yml   (one container)
+#   PUBLIC_URL=https://example.com/hiroba                           (the address people open)
+# The app then listens on 127.0.0.1:3000 (APP_BIND / APP_PORT) for the proxy,
+# and Caddy does not start. Proxy settings: docs/REVERSE-PROXY.md
+
+services:
+  app:
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+  caddy:
+    # not started (a profile nobody turns on)
+    profiles: ["caddy"]

@@ -1,6 +1,6 @@
-# Hiroba 設計書 (v1.7)
+# Hiroba 設計書 (v1.8)
 
-> ステータス: **M6 実装済み**。実装メモ: [M0-REPORT.md](M0-REPORT.md) / [M1-NOTES.md](M1-NOTES.md) / [M2-NOTES.md](M2-NOTES.md) / [M3-NOTES.md](M3-NOTES.md) / [M4-NOTES.md](M4-NOTES.md) / [M5-NOTES.md](M5-NOTES.md) / [M6-NOTES.md](M6-NOTES.md)。
+> ステータス: **M6 実装済み**。実装メモ: [M0-REPORT.md](M0-REPORT.md) / [M1-NOTES.md](M1-NOTES.md) / [M2-NOTES.md](M2-NOTES.md) / [M3-NOTES.md](M3-NOTES.md) / [M4-NOTES.md](M4-NOTES.md) / [M5-NOTES.md](M5-NOTES.md) / [M6-NOTES.md](M6-NOTES.md)。リバースプロキシの手順: [REVERSE-PROXY.md](REVERSE-PROXY.md)。
 > 本書で「仮定」と書いた箇所は、未確認のまま置いた前提であり、変わる可能性がある。
 
 ## 0. 決定事項
@@ -58,6 +58,7 @@
 | D49 | 繰り返し予定の「この回以降」(M6) | **元のシリーズをその回の手前で終わらせ (UNTIL、回数指定なら COUNT を分ける)、その回からを新しいシリーズとして作る** | Google・CalDAV とも同じ考え方。最初の回で選んだときは「シリーズ全体」なので拒否 (元のカレンダーで編集)。後ろの回の例外・除外日は新しいシリーズへは移さず消す |
 | D50 | プラグインの配布 (M6) | **管理者が登録した https のカタログ (JSON の一覧) から導入・更新。URL を直接指定しての導入もでき、sha256 を書けば一致しないと導入しない** | 取得は埋め込みと同じ SSRF 対策を通す (プライベートな宛先・大きすぎる応答は拒否)。導入元の URL とハッシュを保存し、新しい版があれば「更新」を出す。導入済みの zip はダウンロードして別のサーバーへ持っていける |
 | D51 | ボードを開いたときの位置 (M6) | **URL の位置 (#w= / #x=..) > ボードに設定した最初の表示位置 (initialView) > 全体が入る倍率 (0.5 未満になるなら 0.5 で左上から)** | 位置は内容が読み込まれてから 1 回だけ決める。空のボードで倍率が跳ねない |
+| D52 | リバースプロキシとベースパス | **ベースパスは PUBLIC_URL のパスから決める (別の設定は持たない)。サーバーは「<パス>/x」を「/x」として処理し、パスのないリクエストもそのまま受け付ける。画面はビルド時にパスを決めず、サーバーが index.html に書き込んだ meta から読む** | 同じイメージをどのパスでも使える。プロキシはパスを渡しても取り除いてもよく、死活確認は /healthz のまま。Cookie はパスに限定。nginx・Apache の設定例は deploy/、手順は REVERSE-PROXY.md。Caddy を使わないときは docker-compose.proxy.yml |
 
 ---
 
@@ -576,10 +577,11 @@ services:
 
 標準構成は上記 (PostgreSQL + ローカルファイル + Caddy) とする (D4)。
 **1 コンテナ構成 (M5, D46)**: `docker-compose.lite.yml` は app + Caddy だけで、データベースはアプリ内の PGlite (データは /data/db)。小規模・低トラフィック向け。
+**ほかのリバースプロキシ・パスの下での公開 (D52)**: `docker-compose.proxy.yml` を重ねると Caddy は起動せず、アプリが 127.0.0.1:3000 で待ち受ける。`PUBLIC_URL=https://example.com/hiroba` でパスの下に公開できる。nginx・Apache の設定例は `deploy/`、手順は [REVERSE-PROXY.md](REVERSE-PROXY.md)。
 
 ### 11.2 設定 (環境変数の例)
 
-`PUBLIC_URL`, `ASSETS_URL`(任意: 画像用の別ドメイン, D12), `DATABASE_URL`, `DATA_DIR`, `ALLOW_SIGNUP`, `MAX_UPLOAD_MB`, `IMPORT_MAX_MB`,
+`PUBLIC_URL`(パスを含めるとその下で公開, D52), `ASSETS_URL`(任意: 画像用の別ドメイン, D12), `DATABASE_URL`, `DATA_DIR`, `ALLOW_SIGNUP`, `MAX_UPLOAD_MB`, `IMPORT_MAX_MB`,
 `APP_SECRET`(任意: 未設定なら生成して DB に保存), `NG_WORDS`, `EMBED_ALLOWED_HOSTS`, `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_NAME` / `OIDC_ALLOW_SIGNUP`,
 `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`(カレンダー同期, 任意)。`DATABASE_URL` は `postgres://...` か `pglite:<ディレクトリ>` (未設定なら `pglite:DATA_DIR/db`, D46)。説明はリポジトリの `.env.example`。S3 などの外部ストレージは未実装 (画像は `DATA_DIR`)
 

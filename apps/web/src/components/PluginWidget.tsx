@@ -18,6 +18,7 @@ import { useBoard } from "../board-context.tsx";
 import { useStore } from "../richtext.tsx";
 import { Ico } from "../icons.tsx";
 import { IconPuzzle } from "@tabler/icons-react";
+import { appUrl } from "../base.ts";
 
 const API = "hiroba-plugin/1";
 
@@ -101,7 +102,7 @@ export function PluginWidget({ w, selected }: { w: WidgetData; selected: boolean
     <div className={`plugin${live ? " w-live" : ""}`}>
       <iframe
         ref={frame}
-        src={`/plugins/${encodeURIComponent(plugin.id)}/${encodeURIComponent(plugin.version)}/index.html`}
+        src={appUrl(`/plugins/${encodeURIComponent(plugin.id)}/${encodeURIComponent(plugin.version)}/index.html`)}
         title={plugin.name}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"

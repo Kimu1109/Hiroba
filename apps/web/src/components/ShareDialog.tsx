@@ -4,6 +4,7 @@ import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
 import { IconX } from "@tabler/icons-react";
+import { absUrl } from "../base.ts";
 
 const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者", guest: "ゲスト" } as const;
 
@@ -37,7 +38,7 @@ export function ShareDialog({
   const [fresh, setFresh] = useState<Invite | null>(null); // just-created link, shown once
   const [copied, setCopied] = useState("");
   const [error, setError] = useState("");
-  const boardUrl = `${location.origin}/b/${board.id}`;
+  const boardUrl = absUrl(`/b/${board.id}`);
   const [wantPublic, setWantPublic] = useState<Board["visibility"] | null>(null);
   // optimistic: the checkbox flips at once; on failure the server's state comes back
   const setPolicy = async (patch: Partial<GuestPolicy>) => {
@@ -150,7 +151,7 @@ export function ShareDialog({
                 }
               }}
             >
-              <span className="muted small">{location.origin}/s/</span>
+              <span className="muted small">{absUrl("/s/")}</span>
               <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="my-page" required maxLength={64} aria-label="公開 URL" />
               <button className="primary" disabled={!slug || (slug === board.slug && !wantPublic)}>
                 {wantPublic ? "公開する" : "URL を変更"}
@@ -159,8 +160,8 @@ export function ShareDialog({
           )}
           {isPublicVis(board.visibility) && board.slug && (
             <div className="copy-row">
-              <input readOnly value={`${location.origin}/s/${board.slug}`} onFocus={(e) => e.target.select()} aria-label="公開ページの URL" />
-              <button onClick={() => copy(`${location.origin}/s/${board.slug}`, "public")}>{copied === "public" ? "コピーしました" : "公開 URL をコピー"}</button>
+              <input readOnly value={absUrl(`/s/${board.slug}`)} onFocus={(e) => e.target.select()} aria-label="公開ページの URL" />
+              <button onClick={() => copy(absUrl(`/s/${board.slug}`), "public")}>{copied === "public" ? "コピーしました" : "公開 URL をコピー"}</button>
             </div>
           )}
           {user?.isAdmin && isPublicVis(board.visibility) && (
@@ -176,7 +177,7 @@ export function ShareDialog({
                   }
                 }}
               />
-              このボードをサイトのトップページ ({location.origin}/) にする
+              このボードをサイトのトップページ ({absUrl("/")}) にする
             </label>
           )}
           <div className="copy-row">

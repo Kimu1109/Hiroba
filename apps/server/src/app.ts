@@ -5,7 +5,7 @@
  *   /sync       WebSocket (Yjs via Hocuspocus)
  *   /*          the built web app (when WEB_DIST is set)
  */
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
@@ -13,6 +13,8 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { appHtml, stripBase } from "./base.ts";
 import { Auth, SESSION_COOKIE } from "./auth.ts";
 import type { Config } from "./config.ts";
 import { Db } from "./db.ts";
@@ -63,8 +65,10 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
 
   const app = Fastify({
     logger: config.log ? { level: "info" } : false,
-    trustProxy: true, // behind Caddy: req.ip is the client address
+    trustProxy: true, // behind Caddy, nginx or Apache: req.ip is the client address
     bodyLimit: 1024 * 1024,
+    // under a path (PUBLIC_URL=https://example.com/hiroba): route "<base>/x" as "/x" (D52)
+    rewriteUrl: (req) => stripBase(req.url ?? "/", config.basePath),
   });
   if (applied.length) app.log.info({ applied }, "database migrated");
 
@@ -161,6 +165,12 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
 
   // ---- web app ----
   const dist = config.webDist && existsSync(join(config.webDist, "index.html")) ? config.webDist : "";
+  // index.html with its file paths and base filled in (re-read each time, so a rebuild shows up)
+  const sendApp = async (reply: FastifyReply) =>
+    reply
+      .header("Content-Type", "text/html; charset=utf-8")
+      .header("Cache-Control", "no-cache")
+      .send(appHtml(await readFile(join(dist, "index.html"), "utf8"), config.basePath));
   if (dist) {
     // wildcard: look files up per request, so a rebuild while running is served correctly
     await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: true, index: false });
@@ -170,7 +180,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
       url: "/",
       handler: async (_req, reply) => {
         if (await pages.sendTop(reply)) return reply; // the admin's top board (D13)
-        return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+        return sendApp(reply);
       },
     });
   }
@@ -178,7 +188,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     // client-side routes get index.html; a missing script or API path is a real 404
     const isApp = (req.method === "GET" || req.method === "HEAD") && !/^\/(api|assets|static|sync|healthz)(\/|$)/.test(req.url);
     // app screens (boards, invites, login) are not for search engines; public pages (/s/...) are served above
-    if (dist && isApp) return reply.header("Cache-Control", "no-cache").header("X-Robots-Tag", "noindex").sendFile("index.html");
+    if (dist && isApp) return sendApp(reply.header("X-Robots-Tag", "noindex"));
     return reply.code(404).send({ error: "not_found" });
   });
 
@@ -186,7 +196,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
   const publicHost = new URL(config.publicUrl).host;
   app.server.on("upgrade", (req: IncomingMessage, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://x");
+    req.url = stripBase(req.url ?? "/", config.basePath);
+    const url = new URL(req.url, "http://x");
     if (url.pathname !== "/sync") return socket.destroy();
     // Cross-Site WebSocket Hijacking: browsers attach cookies to cross-origin
     // WebSocket requests, so only accept our own origin.

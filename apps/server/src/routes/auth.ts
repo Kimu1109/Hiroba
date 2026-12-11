@@ -27,7 +27,7 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
       httpOnly: true,
       sameSite: "lax",
       secure: config.secureCookies,
-      path: "/",
+      path: config.basePath || "/",
       maxAge: SESSION_DAYS * 86400,
     });
 
@@ -39,7 +39,8 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
         // the very first account can always be created (it becomes the admin)
         allowSignup: (await allowSignup()) || users === 0,
         needsSetup: users === 0,
-        assetsUrl: config.assetsUrl,
+        // images are under the base path unless they have their own origin (ASSETS_URL)
+        assetsUrl: config.assetsUrl || config.basePath,
         embedHosts: config.embedHosts,
         sso: config.oidc ? { name: config.oidc.name } : null,
         maxUploadMb: config.maxUploadMb,
@@ -85,7 +86,7 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
   app.post("/api/auth/logout", async (req, reply) => {
     requireUser(req);
     await auth.deleteSession(req.cookies[SESSION_COOKIE]);
-    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    reply.clearCookie(SESSION_COOKIE, { path: config.basePath || "/" });
     return { ok: true };
   });
 
