@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editCalendarObject, editOccurrence, newCalendarObject, readEvents, removeOccurrence, wallToUtc } from "../src/calsync/ics.ts";
+import { editCalendarObject, editOccurrence, newCalendarObject, readEvents, removeOccurrence, splitSeries, wallToUtc } from "../src/calsync/ics.ts";
 
 const wrap = (body: string) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", body.trim(), "END:VCALENDAR", ""].join("\r\n");
 const from = new Date("2026-01-01T00:00:00Z");
@@ -211,6 +211,97 @@ END:VEVENT`);
     const removed = removeOccurrence(days, mid!.recurrenceId!);
     expect(removed).toContain("EXDATE;VALUE=DATE:20261202");
     expect(readEvents(removed, from, to)).toHaveLength(2);
+  });
+});
+
+describe("changing this and all following occurrences", () => {
+  const titles = (ics: string) => readEvents(ics, from, to).map((e) => [e.title, e.startsAt.toISOString()]);
+
+  it("splits a counted series: the old one keeps what came before, the new one the rest", () => {
+    const series = wrap(`BEGIN:VEVENT
+UID:c
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Asia/Tokyo:20261201T100000
+DTEND;TZID=Asia/Tokyo:20261201T110000
+RRULE:FREQ=WEEKLY;COUNT=4
+SUMMARY:定例
+LOCATION:会議室B
+END:VEVENT`);
+    const occ = readEvents(series, from, to);
+    const { head, tail } = splitSeries(series, occ[2]!.recurrenceId!, { title: "定例 (新)", note: "", startsAt: new Date("2026-12-15T05:00:00Z"), endsAt: new Date("2026-12-15T06:00:00Z"), allDay: false }, "new-uid");
+    expect(head).toContain("COUNT=2");
+    expect(titles(head)).toEqual([
+      ["定例", "2026-12-01T01:00:00.000Z"],
+      ["定例", "2026-12-08T01:00:00.000Z"],
+    ]);
+    expect(tail).toContain("UID:new-uid");
+    expect(tail).toContain("COUNT=2");
+    expect(tail).toContain("LOCATION:会議室B");
+    expect(tail).toMatch(/DTSTART;TZID=Asia\/Tokyo:20261215T140000/); // same zone: keeps its local time across DST changes
+    expect(titles(tail!)).toEqual([
+      ["定例 (新)", "2026-12-15T05:00:00.000Z"],
+      ["定例 (新)", "2026-12-22T05:00:00.000Z"],
+    ]);
+  });
+
+  it("ends an open series just before the split (UNTIL in UTC), and can delete the rest", () => {
+    const series = wrap(`BEGIN:VEVENT
+UID:o
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Asia/Tokyo:20261201T100000
+DTEND;TZID=Asia/Tokyo:20261201T110000
+RRULE:FREQ=DAILY
+SUMMARY:朝会
+END:VEVENT
+BEGIN:VEVENT
+UID:o
+DTSTAMP:20261201T000000Z
+RECURRENCE-ID;TZID=Asia/Tokyo:20261205T100000
+DTSTART;TZID=Asia/Tokyo:20261205T120000
+DTEND;TZID=Asia/Tokyo:20261205T130000
+SUMMARY:朝会 (移動)
+END:VEVENT`);
+    const occ = readEvents(series, new Date("2026-12-01T00:00:00Z"), new Date("2026-12-10T00:00:00Z"));
+    const { head, tail } = splitSeries(series, occ[3]!.recurrenceId!, null, "unused");
+    expect(tail).toBeNull();
+    expect(head).toContain("UNTIL=20261204T005959Z");
+    expect(head).not.toContain("RECURRENCE-ID"); // the moved occurrence after the split goes with the rest
+    expect(readEvents(head, new Date("2026-12-01T00:00:00Z"), new Date("2027-01-01T00:00:00Z")).map((e) => e.startsAt.toISOString())).toEqual([
+      "2026-12-01T01:00:00.000Z",
+      "2026-12-02T01:00:00.000Z",
+      "2026-12-03T01:00:00.000Z",
+    ]);
+  });
+
+  it("works for all-day series", () => {
+    const series = wrap(`BEGIN:VEVENT
+UID:a
+DTSTAMP:20261201T000000Z
+DTSTART;VALUE=DATE:20261201
+RRULE:FREQ=WEEKLY
+SUMMARY:当番
+END:VEVENT`);
+    const occ = readEvents(series, from, new Date("2026-12-31T00:00:00Z"));
+    const { head, tail } = splitSeries(series, occ[1]!.recurrenceId!, { title: "当番 (交代)", note: "", startsAt: new Date("2026-12-08T00:00:00Z"), endsAt: new Date("2026-12-09T00:00:00Z"), allDay: true }, "n");
+    expect(head).toContain("UNTIL=20261207");
+    expect(readEvents(tail!, from, new Date("2026-12-31T00:00:00Z")).map((e) => [e.title, e.allDay, e.startsAt.toISOString().slice(0, 10)])).toEqual([
+      ["当番 (交代)", true, "2026-12-08"],
+      ["当番 (交代)", true, "2026-12-15"],
+      ["当番 (交代)", true, "2026-12-22"],
+      ["当番 (交代)", true, "2026-12-29"],
+    ]);
+  });
+
+  it("refuses to split at the first occurrence (that is the whole series)", () => {
+    const series = wrap(`BEGIN:VEVENT
+UID:f
+DTSTAMP:20261201T000000Z
+DTSTART:20261201T010000Z
+RRULE:FREQ=DAILY;COUNT=3
+SUMMARY:x
+END:VEVENT`);
+    const occ = readEvents(series, from, to);
+    expect(() => splitSeries(series, occ[0]!.recurrenceId!, null, "u")).toThrow(/whole series/);
   });
 });
 

@@ -606,3 +606,5 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .presenter-controls button { min-height: 48px; padding: 0 24px; font-size: 16px; gap: 6px; }
 .presenter-controls button:not(.primary) { background: transparent; color: inherit; border-color: #334155; }
 @media (max-width: 700px) { .presenter-body { grid-template-columns: 1fr; } }
+.series-scope { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
+.series-scope legend { font-size: 13px; padding: 0 4px; }

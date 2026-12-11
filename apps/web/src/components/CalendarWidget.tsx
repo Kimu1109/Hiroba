@@ -155,12 +155,12 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
             day={dialog.day}
             canEdit={canEdit}
             onClose={() => setDialog(null)}
-            onSave={async (e, id) => {
-              await boardApi.saveEvent(board.boardId, calId, e, id);
+            onSave={async (e, id, scope) => {
+              await boardApi.saveEvent(board.boardId, calId, e, id, scope);
               await load();
             }}
-            onDelete={async (id) => {
-              await boardApi.deleteEvent(board.boardId, calId, id);
+            onDelete={async (id, scope) => {
+              await boardApi.deleteEvent(board.boardId, calId, id, scope);
               await load();
             }}
           />,
@@ -185,8 +185,8 @@ function EventDialog({
   day?: Date;
   canEdit: boolean;
   onClose(): void;
-  onSave(e: Omit<CalendarEvent, "id">, id?: string): Promise<void>;
-  onDelete(id: string): Promise<void>;
+  onSave(e: Omit<CalendarEvent, "id">, id: string | undefined, scope: "this" | "following"): Promise<void>;
+  onDelete(id: string, scope: "this" | "following"): Promise<void>;
 }) {
   const s = event ? new Date(event.startsAt) : new Date((day ?? new Date()).setHours(10, 0, 0, 0));
   const e = event ? new Date(event.endsAt) : new Date(s.getTime() + 3600_000);
@@ -198,6 +198,8 @@ function EventDialog({
   const [start, setStart] = useState(hmInput(s));
   const [end, setEnd] = useState(hmInput(e));
   const [note, setNote] = useState(event?.note ?? "");
+  // occurrences of an external series: change this one, or this and all after it
+  const [scope, setScope] = useState<"this" | "following">("this");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const readOnly = !canEdit;
@@ -216,7 +218,7 @@ function EventDialog({
             endsAt: new Date(new Date(`${endDate < date ? date : endDate}T00:00:00Z`).getTime() + DAY).toISOString(),
           }
         : { title, allDay, note, startsAt: new Date(`${date}T${start}`).toISOString(), endsAt: new Date(`${endDate}T${end}`).toISOString() };
-      await onSave(body, event?.id);
+      await onSave(body, event?.id, scope);
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -259,7 +261,18 @@ function EventDialog({
           メモ
           <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} readOnly={readOnly} />
         </label>
-        {event?.series && <p className="small muted">繰り返しの予定です。ここでの変更・削除は、この回だけに反映されます (元のカレンダーにも反映)。</p>}
+        {event?.series && !readOnly && (
+          <fieldset className="series-scope">
+            <legend>繰り返しの予定です。変更・削除するのは</legend>
+            <label className="row">
+              <input type="radio" name="scope" checked={scope === "this"} onChange={() => setScope("this")} /> この回だけ
+            </label>
+            <label className="row">
+              <input type="radio" name="scope" checked={scope === "following"} onChange={() => setScope("following")} /> この回以降すべて
+            </label>
+            <span className="small muted">元のカレンダー (Google / iCloud など) にも反映されます。</span>
+          </fieldset>
+        )}
         {error && <p className="error">{error}</p>}
         {!readOnly && (
           <div className="row-between">
@@ -268,8 +281,8 @@ function EventDialog({
                 type="button"
                 className="danger"
                 onClick={async () => {
-                  if (!confirm("この予定を削除しますか？")) return;
-                  await onDelete(event.id).catch((e) => setError(errorMessage(e)));
+                  if (!confirm(scope === "following" ? "この回以降の予定をすべて削除しますか？" : "この予定を削除しますか？")) return;
+                  await onDelete(event.id, scope).catch((e) => setError(errorMessage(e)));
                   onClose();
                 }}
               >

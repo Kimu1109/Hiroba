@@ -28,6 +28,12 @@ export interface Provider {
   /** etag null: overwrite whatever is there. Throws RemoteConflict when the etag no longer matches. */
   update(calendarId: string, id: string, etag: string | null, e: EventFields): Promise<{ etag: string; updated: Date | null }>;
   remove(calendarId: string, id: string, etag: string | null): Promise<void>;
+  /**
+   * "This and all following": the series of occurrence `id` ends just before it; with
+   * `replacement`, a new series starts there with those fields. Throws when `id` is the
+   * first occurrence (that is the whole series).
+   */
+  splitSeries(calendarId: string, id: string, replacement: EventFields | null): Promise<void>;
 }
 
 /** The remote copy changed since we last saw it (HTTP 412). */

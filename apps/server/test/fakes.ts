@@ -1,3 +1,4 @@
+import ICAL from "ical.js";
 /** In-process stand-ins for Google Calendar and a CalDAV server, for sync tests. */
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -24,6 +25,8 @@ export interface GEvent {
   end: { date?: string; dateTime?: string };
   updated: string;
   recurringEventId?: string;
+  originalStartTime?: { date?: string; dateTime?: string };
+  recurrence?: string[];
 }
 
 export class FakeGoogle {
@@ -74,23 +77,32 @@ export class FakeGoogle {
       if (path === "/calendars/primary") return json({ id: "me@example.com", summary: "私の予定" });
       if (path === "/calendars/primary/events" && req.method === "GET") {
         if (u.searchParams.get("singleEvents") !== "true") return json({ error: "need singleEvents" }, 400);
-        return json({ items: [...this.events.values()].filter((e) => e.status !== "cancelled") });
+        return json({ items: this.listed().filter((e) => e.status !== "cancelled") });
+      }
+      const inst = /^\/calendars\/primary\/events\/([^/]+)\/instances$/.exec(path);
+      if (inst && req.method === "GET") {
+        const max = new Date(u.searchParams.get("timeMax") ?? "9999-01-01T00:00:00Z");
+        const master = this.events.get(decodeURIComponent(inst[1]!));
+        if (!master?.recurrence) return json({ error: { code: 404 } }, 404);
+        return json({ items: this.expand(master).filter((e) => this.startOf(e.originalStartTime!) < max) });
       }
       if (path === "/calendars/primary/events" && req.method === "POST") {
         const e = JSON.parse(await body(req));
         const id = `g${++this.n}`;
-        return json(this.put({ id, ...this.clean(e) }));
+        return json(this.put({ id, ...this.clean(e) } as GEvent));
       }
       const m = /^\/calendars\/primary\/events\/([^/]+)$/.exec(path);
       if (m) {
-        const cur = this.events.get(decodeURIComponent(m[1]!));
+        const cur = this.events.get(decodeURIComponent(m[1]!)) ?? this.instance(decodeURIComponent(m[1]!));
         if (!cur || cur.status === "cancelled") return json({ error: { code: 404 } }, req.method === "DELETE" ? 410 : 404);
         if (req.method === "GET") return json(cur);
         const ifMatch = req.headers["if-match"];
         if (ifMatch && ifMatch !== cur.etag) return json({ error: { code: 412 } }, 412);
         if (req.method === "PATCH") return json(this.put({ ...cur, ...this.clean(JSON.parse(await body(req))) }));
         if (req.method === "DELETE") {
-          this.events.delete(cur.id);
+          // an occurrence of a series becomes a cancelled exception; anything else goes
+          if (cur.recurringEventId && this.events.get(cur.recurringEventId)?.recurrence) this.put({ ...cur, status: "cancelled" });
+          else this.events.delete(cur.id);
           return res.writeHead(204).end();
         }
       }
@@ -105,9 +117,69 @@ export class FakeGoogle {
     this.accessTokens.add(t);
     return t;
   }
-  private clean(e: { summary?: string; description?: string; start?: { date?: string | null; dateTime?: string | null }; end?: { date?: string | null; dateTime?: string | null } }) {
+  private clean(e: { summary?: string; description?: string; start?: { date?: string | null; dateTime?: string | null }; end?: { date?: string | null; dateTime?: string | null }; recurrence?: string[] }) {
     const strip = (x?: { date?: string | null; dateTime?: string | null }) => Object.fromEntries(Object.entries(x ?? {}).filter(([, v]) => v != null));
-    return { summary: e.summary, description: e.description, start: strip(e.start), end: strip(e.end) };
+    const out: Record<string, unknown> = {};
+    if (e.summary !== undefined) out.summary = e.summary;
+    if (e.description !== undefined) out.description = e.description;
+    if (e.start) out.start = strip(e.start);
+    if (e.end) out.end = strip(e.end);
+    if (e.recurrence) out.recurrence = e.recurrence;
+    return out as Partial<GEvent>;
+  }
+
+  // ---- recurring series (singleEvents=true expands them, as Google does) ----
+
+  startOf(t: { date?: string; dateTime?: string }) {
+    return new Date(t.date ? `${t.date}T00:00:00Z` : t.dateTime!);
+  }
+  private stamp(d: Date, allDay: boolean) {
+    return allDay ? d.toISOString().slice(0, 10).replace(/-/g, "") : d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  }
+  /** Every occurrence of a master (cancelled ones included), exceptions applied. */
+  expand(master: GEvent): GEvent[] {
+    const rule = master.recurrence!.find((l) => l.startsWith("RRULE:"))!.slice(6);
+    const allDay = !!master.start.date;
+    const s0 = this.startOf(master.start);
+    const len = this.startOf(master.end).getTime() - s0.getTime();
+    const it = ICAL.Recur.fromString(rule).iterator(allDay ? ICAL.Time.fromDateString(master.start.date!) : ICAL.Time.fromJSDate(s0, true));
+    const out: GEvent[] = [];
+    for (let t = it.next(), n = 0; t && n < 500; t = it.next(), n++) {
+      const s = allDay ? new Date(Date.UTC(t.year, t.month - 1, t.day)) : t.toJSDate();
+      if (s.getFullYear() > new Date().getFullYear() + 2) break;
+      const id = `${master.id}_${this.stamp(s, allDay)}`;
+      const when = (d: Date) => (allDay ? { date: d.toISOString().slice(0, 10) } : { dateTime: d.toISOString() });
+      const exception = this.events.get(id);
+      out.push(
+        exception ?? {
+          id,
+          etag: master.etag,
+          summary: master.summary,
+          description: master.description,
+          start: when(s),
+          end: when(new Date(s.getTime() + len)),
+          updated: master.updated,
+          recurringEventId: master.id,
+          originalStartTime: when(s),
+        },
+      );
+    }
+    return out;
+  }
+  private instance(id: string): GEvent | undefined {
+    const masterId = id.slice(0, id.lastIndexOf("_"));
+    const master = this.events.get(masterId);
+    return master?.recurrence ? this.expand(master).find((e) => e.id === id) : undefined;
+  }
+  /** What a singleEvents=true listing returns: plain events, and series expanded. */
+  private listed(): GEvent[] {
+    const out: GEvent[] = [];
+    for (const e of this.events.values()) {
+      if (e.recurrence) out.push(...this.expand(e));
+      else if (e.recurringEventId && this.events.get(e.recurringEventId)?.recurrence) continue; // an exception: comes with its series
+      else out.push(e);
+    }
+    return out;
   }
 
   /** Store (as if changed on Google): new etag and `updated`. */

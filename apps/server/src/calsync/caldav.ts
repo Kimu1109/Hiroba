@@ -8,7 +8,8 @@
  */
 import { XMLParser } from "fast-xml-parser";
 import { safeRequest, type Response } from "../net.ts";
-import { editCalendarObject, editOccurrence, newCalendarObject, readEvents, removeOccurrence } from "./ics.ts";
+import { randomUUID } from "node:crypto";
+import { editCalendarObject, editOccurrence, newCalendarObject, readEvents, removeOccurrence, splitSeries } from "./ics.ts";
 
 /** "<href>#<recurrence id>" for one occurrence of a series, else just the href */
 const splitId = (id: string): [string, string | null] => {
@@ -234,6 +235,28 @@ export class CalDavProvider implements Provider {
     if (r.status === 412) throw new RemoteConflict("changed on the server");
     if (r.status === 404 || r.status === 410) return;
     if (r.status < 200 || r.status >= 300) throw new RemoteError(`delete event: HTTP ${r.status}`);
+  }
+
+  async splitSeries(calendarId: string, id: string, replacement: EventFields | null) {
+    const [href, rid] = splitId(id);
+    if (!rid) throw new RemoteError("繰り返しの予定ではありません");
+    const cur = await this.fetchObject(href);
+    if (!cur) throw new RemoteConflict("deleted on the server");
+    let parts;
+    try {
+      parts = splitSeries(cur.ics, rid, replacement, `${randomUUID()}@hiroba`);
+    } catch (e) {
+      throw new RemoteError((e as Error).message.includes("whole series") ? "最初の回からの変更は、元のカレンダーでシリーズ全体を変更してください" : (e as Error).message);
+    }
+    const r = await this.req("PUT", href, { body: parts.head, headers: { "content-type": "text/calendar; charset=utf-8", ...(cur.etag ? { "if-match": cur.etag } : {}) } });
+    if (r.status === 412) throw new RemoteConflict("changed on the server");
+    if (r.status < 200 || r.status >= 300) throw new RemoteError(`split series: HTTP ${r.status}`);
+    if (parts.tail) {
+      const base = this.sameOrigin(calendarId.endsWith("/") ? calendarId : `${calendarId}/`);
+      const next = new URL(`${randomUUID()}.ics`, base).href;
+      const c = await this.req("PUT", next, { body: parts.tail, headers: { "content-type": "text/calendar; charset=utf-8", "if-none-match": "*" } });
+      if (c.status < 200 || c.status >= 300) throw new RemoteError(`new series: HTTP ${c.status}`);
+    }
   }
 
   /** Does `url` name a calendar collection this account can read? */

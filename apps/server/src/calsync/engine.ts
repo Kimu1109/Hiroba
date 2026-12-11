@@ -23,7 +23,7 @@ import { atLeast, boardAccess } from "../access.ts";
 import { newId } from "../ids.ts";
 import { CalDavProvider, type CalDavCredentials } from "./caldav.ts";
 import { GOOGLE_ENDPOINTS, GoogleProvider, type GoogleApp, type GoogleCredentials } from "./google.ts";
-import { RemoteAuthError, RemoteConflict, type EventFields, type Provider, type RemoteEvent } from "./types.ts";
+import { clampFields, RemoteAuthError, RemoteConflict, RemoteError, type EventFields, type Provider, type RemoteEvent } from "./types.ts";
 
 export const WINDOW_BACK_DAYS = 30;
 export const WINDOW_AHEAD_DAYS = 365;
@@ -205,6 +205,21 @@ export class CalendarSync {
     }
     if (result.pushed || result.pulled || result.removed || result.conflicts || link.status !== "ok") this.changed(link.board_id, link.calendar_id);
     return result;
+  }
+
+  /**
+   * "This and all following" for one occurrence of an external series (changed, or deleted
+   * when `replacement` is null): done on the provider at once, then read back.
+   */
+  async splitSeries(eventId: string, replacement: EventFields | null) {
+    const row = await this.db.one<EventRow & { link_id: string | null }>("SELECT * FROM calendar_events WHERE id = $1 AND deleted_at IS NULL", [eventId]);
+    if (!row?.link_id || !row.recurring || !row.external_id) throw new RemoteError("繰り返しの予定ではありません");
+    const link = await this.db.one<LinkRow>("SELECT * FROM calendar_links WHERE id = $1", [row.link_id]);
+    if (!link || link.status === "disconnected") throw new RemoteError("外部カレンダーとの連携が止まっています");
+    // push anything pending first, so the series we split is the current one
+    await this.run(link.id, { pull: false });
+    await this.provider(link).splitSeries(link.remote_id, row.external_id, replacement ? clampFields(replacement) : null);
+    await this.run(link.id);
   }
 
   // ---- Google push notifications ----

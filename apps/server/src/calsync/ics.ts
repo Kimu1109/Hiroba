@@ -220,3 +220,109 @@ export function removeOccurrence(ics: string, recurrenceId: string): string {
   return cal.toString();
 }
 
+// ---- "this and all following": split a series in two ----
+
+/** Wall-clock time of `d` in an IANA zone, as a floating ICAL.Time (to pair with a TZID parameter). */
+function wallTime(d: Date, tzid: string): ICAL.Time {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: tzid, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(d)
+      .map((x) => [x.type, x.value]),
+  );
+  return ICAL.Time.fromData({ year: +p.year!, month: +p.month!, day: +p.day!, hour: +p.hour!, minute: +p.minute!, second: +p.second! });
+}
+
+/**
+ * A rule for the part of a series before the split, and one for the part from it on.
+ * `before` = occurrences the rule generated before the split (EXDATEd ones included, as COUNT counts them).
+ */
+export function splitRule(rule: string, before: number, splitAt: Date, allDay: boolean): { head: string; tail: string | null } {
+  const head = ICAL.Recur.fromString(rule);
+  const tail = ICAL.Recur.fromString(rule);
+  if (head.count) {
+    head.count = before;
+    const rest = (tail.count ?? 0) - before;
+    if (rest <= 0) return { head: head.toString(), tail: null };
+    tail.count = rest;
+  } else {
+    // UNTIL must be UTC (or a date, for all-day series): end just before the split
+    head.until = allDay ? dateOnly(new Date(splitAt.getTime() - 86400_000)) : utcTime(new Date(splitAt.getTime() - 1000));
+  }
+  return { head: head.toString(), tail: tail.toString() };
+}
+
+/**
+ * Split the series in this calendar object at one occurrence. The object keeps the occurrences
+ * before it; with `replacement`, a new object (uid `newUid`) carries the rest with the new
+ * title / note / times. Overrides and EXDATEs from the split on leave the old object (EXDATEs
+ * follow to the new series when its times did not move).
+ */
+export function splitSeries(ics: string, recurrenceId: string, replacement: EventFields | null, newUid: string): { head: string; tail: string | null } {
+  const cal = new ICAL.Component(ICAL.parse(ics));
+  registerZones(cal);
+  const { master } = seriesParts(cal, recurrenceId);
+  const ruleProp = master.getFirstProperty("rrule");
+  if (!ruleProp) throw new Error("not a recurring event");
+  const dtstart = master.getFirstPropertyValue("dtstart") as ICAL.Time;
+  const tzid = tzidOf(master, "dtstart");
+  const at = ICAL.Time.fromString(recurrenceId, null);
+  const splitAt = toDate(at, tzid);
+  const allDay = dtstart.isDate;
+  const rule = (ruleProp.getFirstValue() as ICAL.Recur).toString();
+
+  // how many occurrences the rule produced before the split
+  let before = 0;
+  const it = (ruleProp.getFirstValue() as ICAL.Recur).iterator(dtstart);
+  for (let n = 0, t = it.next(); t && n < MAX_STEPS; t = it.next(), n++) {
+    if (toDate(t, tzid) >= splitAt) break;
+    before++;
+  }
+  const { head, tail } = splitRule(rule, before, splitAt, allDay);
+  if (before === 0) throw new Error("the split is at the first occurrence: change the whole series instead");
+
+  // the old object: shortened rule, nothing from the split on
+  master.updatePropertyWithValue("rrule", ICAL.Recur.fromString(head));
+  const moved: ICAL.Property[] = [];
+  for (const ex of master.getAllProperties("exdate")) {
+    const v = ex.getFirstValue() as ICAL.Time;
+    if (toDate(v, (ex.getParameter("tzid") as string | undefined) ?? tzid) >= splitAt) {
+      moved.push(ex);
+      master.removeProperty(ex);
+    }
+  }
+  for (const o of cal.getAllSubcomponents("vevent")) {
+    const r = o.getFirstPropertyValue("recurrence-id");
+    if (r instanceof ICAL.Time && toDate(r, tzidOf(o, "recurrence-id") ?? tzid) >= splitAt) cal.removeSubcomponent(o);
+  }
+  master.updatePropertyWithValue("last-modified", utcTime(new Date()));
+  master.updatePropertyWithValue("sequence", Number(master.getFirstPropertyValue("sequence") ?? 0) + 1);
+
+  if (!replacement || !tail) return { head: cal.toString(), tail: null };
+
+  // the new object: same zone and kind of times as the old series, so it repeats at the same local time
+  const out = new ICAL.Component(["vcalendar", [], []]);
+  out.updatePropertyWithValue("prodid", "-//Hiroba//Board Calendar//JA");
+  out.updatePropertyWithValue("version", "2.0");
+  for (const z of cal.getAllSubcomponents("vtimezone")) out.addSubcomponent(ICAL.Component.fromString(z.toString()));
+  const v = new ICAL.Component("vevent");
+  v.updatePropertyWithValue("uid", newUid);
+  setFields(v, replacement);
+  if (tzid && !replacement.allDay) {
+    for (const name of ["dtstart", "dtend"] as const) {
+      v.removeAllProperties(name);
+      const prop = new ICAL.Property(name);
+      prop.setParameter("tzid", tzid);
+      prop.setValue(wallTime(name === "dtstart" ? replacement.startsAt : replacement.endsAt, tzid));
+      v.addProperty(prop);
+    }
+  }
+  v.addPropertyWithValue("rrule", ICAL.Recur.fromString(tail));
+  for (const name of ["location", "categories", "class", "transp"]) {
+    const p = master.getFirstProperty(name);
+    if (p) v.addProperty(ICAL.Property.fromString(p.toICALString()));
+  }
+  if (replacement.startsAt.getTime() === splitAt.getTime()) for (const ex of moved) v.addProperty(ex);
+  out.addSubcomponent(v);
+  return { head: cal.toString(), tail: out.toString() };
+}
+

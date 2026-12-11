@@ -13,6 +13,7 @@ import { atLeast, boardAccess } from "../access.ts";
 import { fail, parse } from "../http.ts";
 import { newId } from "../ids.ts";
 import type { CalendarSync } from "../calsync/engine.ts";
+import type { EventFields } from "../calsync/types.ts";
 
 const params = z.object({ id: z.string().min(1).max(64), calId: z.string().regex(/^[\w-]{1,64}$/) });
 const eventBody = z
@@ -69,6 +70,20 @@ export function calendarRoutes(app: FastifyInstance, db: Db, sync: Sync, cal: Ca
     return a!;
   }
 
+  /** ?scope=following: this occurrence of an external series and all after it */
+  const scopeOf = (req: { query: unknown }) => parse(z.object({ scope: z.enum(["this", "following"]).default("this") }), req.query ?? {}).scope;
+  async function following(boardId: string, calId: string, eventId: string, replacement: EventFields | null) {
+    const row = await db.one<{ recurring: boolean }>("SELECT recurring FROM calendar_events WHERE id = $1 AND board_id = $2 AND calendar_id = $3 AND deleted_at IS NULL", [eventId, boardId, calId]);
+    if (!row) fail(404, "not_found");
+    if (!row!.recurring) fail(400, "not_recurring", "繰り返しの予定ではありません");
+    try {
+      await cal.splitSeries(eventId, replacement);
+    } catch (e) {
+      fail(502, "split_failed", (e as Error).message || "外部カレンダーで変更できませんでした");
+    }
+    sync.broadcast(boardId, { type: "calendar", calendarId: calId });
+  }
+
   app.get("/api/boards/:id/calendars/:calId/events", async (req) => {
     const { id, calId } = parse(params, req.params);
     const q = parse(z.object({ from: z.string().datetime({ offset: true }), to: z.string().datetime({ offset: true }) }), req.query);
@@ -102,6 +117,10 @@ export function calendarRoutes(app: FastifyInstance, db: Db, sync: Sync, cal: Ca
     const { id, calId, eventId } = parse(params.extend({ eventId: z.string().min(1).max(64) }), req.params);
     const e = parse(eventBody, req.body);
     await access(id, req.user?.id ?? null, true);
+    if (scopeOf(req) === "following") {
+      await following(id, calId, eventId, { title: e.title, note: e.note, startsAt: new Date(e.startsAt), endsAt: new Date(e.endsAt), allDay: e.allDay });
+      return { ok: true };
+    }
     const [row] = await db.query<Row>(
       `UPDATE calendar_events SET title = $4, starts_at = $5, ends_at = $6, all_day = $7, note = $8, updated_by = $9, updated_at = now(),
               dirty = link_id IS NOT NULL
@@ -117,6 +136,10 @@ export function calendarRoutes(app: FastifyInstance, db: Db, sync: Sync, cal: Ca
   app.delete("/api/boards/:id/calendars/:calId/events/:eventId", async (req) => {
     const { id, calId, eventId } = parse(params.extend({ eventId: z.string().min(1).max(64) }), req.params);
     await access(id, req.user?.id ?? null, true);
+    if (scopeOf(req) === "following") {
+      await following(id, calId, eventId, null);
+      return { ok: true };
+    }
     const r = await db.query<{ link_id: string | null }>(
       `UPDATE calendar_events SET deleted_at = now(), updated_by = $4, dirty = link_id IS NOT NULL
         WHERE id = $1 AND board_id = $2 AND calendar_id = $3 AND deleted_at IS NULL RETURNING link_id`,

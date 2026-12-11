@@ -202,11 +202,13 @@ export const boardApi = {
 
   events: (boardId: string, calId: string, from: Date, to: Date) =>
     call<{ events: CalendarEvent[] }>("GET", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events?from=${from.toISOString()}&to=${to.toISOString()}`),
-  saveEvent: (boardId: string, calId: string, e: Omit<CalendarEvent, "id">, id?: string) =>
+  /** scope "following": this occurrence of an external series and all after it */
+  saveEvent: (boardId: string, calId: string, e: Omit<CalendarEvent, "id">, id?: string, scope: "this" | "following" = "this") =>
     id
-      ? call<{ event: CalendarEvent }>("PUT", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}`, e)
-      : call<{ event: CalendarEvent }>("POST", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events`, e),
-  deleteEvent: (boardId: string, calId: string, id: string) => call("DELETE", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}`),
+      ? call<{ event?: CalendarEvent }>("PUT", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}${scope === "following" ? "?scope=following" : ""}`, e)
+      : call<{ event?: CalendarEvent }>("POST", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events`, e),
+  deleteEvent: (boardId: string, calId: string, id: string, scope: "this" | "following" = "this") =>
+    call("DELETE", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}${scope === "following" ? "?scope=following" : ""}`),
   icsUrl: (boardId: string, calId: string) => `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/export.ics`,
 
   snapshots: (boardId: string) => call<{ snapshots: Snapshot[] }>("GET", `/api/boards/${enc(boardId)}/snapshots`),

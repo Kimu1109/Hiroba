@@ -165,6 +165,50 @@ describe("Google Calendar", () => {
     expect((await links("gcal"))[0].status).toBe("ok");
   });
 
+  it("changes or deletes this and all following occurrences (the series is split on Google)", async () => {
+    google.put({
+      id: "daily",
+      summary: "朝会",
+      start: { dateTime: at(24 * 10).toISOString(), timeZone: "Asia/Tokyo" } as { dateTime: string },
+      end: { dateTime: at(24 * 10 + 1).toISOString() },
+      recurrence: ["RRULE:FREQ=DAILY;COUNT=5"],
+    });
+    await run(linkId);
+    const occ = (await events(owner, "gcal")).filter((e) => e.title === "朝会");
+    expect(occ).toHaveLength(5);
+    // from the 3rd on: new title, two hours later
+    const r = await owner.req("PUT", `/api/boards/${boardId}/calendars/gcal/events/${occ[2]!.id}?scope=following`, {
+      title: "朝会 (時間変更)",
+      startsAt: at(24 * 12 + 2).toISOString(),
+      endsAt: at(24 * 12 + 3).toISOString(),
+    });
+    expect(r.status).toBe(200);
+    expect(google.events.get("daily")!.recurrence).toEqual(["RRULE:FREQ=DAILY;COUNT=2"]);
+    const next = [...google.events.values()].find((e) => e.summary === "朝会 (時間変更)" && e.recurrence)!;
+    expect(next.recurrence).toEqual(["RRULE:FREQ=DAILY;COUNT=3"]);
+    expect(next.start).toMatchObject({ dateTime: at(24 * 12 + 2).toISOString(), timeZone: "Asia/Tokyo" });
+    const after = (await events(owner, "gcal")).filter((e) => e.title.startsWith("朝会"));
+    expect(after.map((e) => [e.title, e.startsAt])).toEqual([
+      ["朝会", at(24 * 10).toISOString()],
+      ["朝会", at(24 * 11).toISOString()],
+      ["朝会 (時間変更)", at(24 * 12 + 2).toISOString()],
+      ["朝会 (時間変更)", at(24 * 13 + 2).toISOString()],
+      ["朝会 (時間変更)", at(24 * 14 + 2).toISOString()],
+    ]);
+    // delete from the 4th on: the new series keeps one occurrence
+    const del = await owner.req("DELETE", `/api/boards/${boardId}/calendars/gcal/events/${after[3]!.id}?scope=following`);
+    expect(del.status).toBe(200);
+    expect(google.events.get(next.id)!.recurrence).toEqual(["RRULE:FREQ=DAILY;COUNT=1"]);
+    expect((await events(owner, "gcal")).filter((e) => e.title.startsWith("朝会")).map((e) => e.title)).toEqual(["朝会", "朝会", "朝会 (時間変更)"]);
+    // the first occurrence is the whole series: refused, with a clear message
+    const first = await owner.req("PUT", `/api/boards/${boardId}/calendars/gcal/events/${after[0]!.id}?scope=following`, { title: "x", startsAt: at(1).toISOString(), endsAt: at(2).toISOString() });
+    expect(first.status).toBe(502);
+    expect(first.json.message).toMatch(/シリーズ全体/);
+    // a single (non-recurring) event has no "following"
+    const single = (await events(owner, "gcal")).find((e) => !e.series)!;
+    expect((await owner.req("DELETE", `/api/boards/${boardId}/calendars/gcal/events/${single.id}?scope=following`)).status).toBe(400);
+  });
+
   it("unlinking keeps single events as board events and drops series occurrences", async () => {
     expect((await owner.req("DELETE", `/api/boards/${boardId}/calendars/gcal/links/${linkId}`)).status).toBe(200);
     const evs = await events(owner, "gcal");
@@ -265,6 +309,37 @@ END:VEVENT`),
     await run(linkId);
     const after = (await events(owner, "dcal")).filter((e) => e.title.startsWith("週次")).map((e) => e.title);
     expect(after).toEqual(["週次", "週次 (祝日のため変更)"]);
+  });
+
+  it("changes this and all following occurrences on CalDAV (UNTIL on the old series, a new object for the rest)", async () => {
+    const day = (h: number) => icsTime(at(h)).slice(0, -1);
+    dav.store(
+      `${dav.collection}open.ics`,
+      vcal(`BEGIN:VEVENT
+UID:open
+DTSTAMP:20260101T000000Z
+DTSTART;TZID=Asia/Tokyo:${day(9 + 24 * 20)}
+DTEND;TZID=Asia/Tokyo:${day(10 + 24 * 20)}
+RRULE:FREQ=DAILY
+SUMMARY:日次
+END:VEVENT`),
+    );
+    await run(linkId);
+    const occ = (await events(owner, "dcal")).filter((e) => e.title === "日次");
+    expect(occ.length).toBeGreaterThan(3);
+    const r = await owner.req("PUT", `/api/boards/${boardId}/calendars/dcal/events/${occ[2]!.id}?scope=following`, {
+      title: "日次 (新)",
+      startsAt: at(24 * 22).toISOString(),
+      endsAt: at(24 * 22 + 1).toISOString(),
+    });
+    expect(r.status).toBe(200);
+    expect(dav.objects.get(`${dav.collection}open.ics`)!.ics).toMatch(/RRULE:FREQ=DAILY;UNTIL=\d{8}T\d{6}Z/);
+    const created = [...dav.objects.values()].find((o) => o.ics.includes("SUMMARY:日次 (新)"))!;
+    expect(created.ics).toContain("RRULE:FREQ=DAILY");
+    expect(created.ics).toMatch(/DTSTART;TZID=Asia\/Tokyo:/);
+    const titles = (await events(owner, "dcal")).filter((e) => e.title.startsWith("日次")).map((e) => e.title);
+    expect(titles.slice(0, 3)).toEqual(["日次", "日次", "日次 (新)"]);
+    expect(titles.filter((t) => t === "日次")).toHaveLength(2);
   });
 
   it("never lets a CalDAV address reach private networks in production", async () => {

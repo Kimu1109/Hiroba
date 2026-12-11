@@ -3,6 +3,7 @@
  * Scopes: calendar.calendarlist.readonly (pick a calendar) + calendar.events
  * (read and write events), the smallest pair that does the job.
  */
+import { splitRule } from "./ics.ts";
 import { clampFields, RemoteAuthError, RemoteConflict, RemoteError, type EventFields, type Provider, type RemoteCalendar, type RemoteEvent } from "./types.ts";
 
 export const GOOGLE_SCOPES = "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events";
@@ -189,6 +190,40 @@ export class GoogleProvider implements Provider {
     if (r.status === 404 || r.status === 410) throw new RemoteConflict("deleted on Google");
     const j = this.ok(r, "update event");
     return { etag: j.etag, updated: j.updated ? new Date(j.updated) : null };
+  }
+
+  async splitSeries(calendarId: string, id: string, replacement: EventFields | null) {
+    const cal = encodeURIComponent(calendarId);
+    const inst = this.ok(await this.call<GEvent & { originalStartTime?: { date?: string; dateTime?: string } }>("GET", `/calendars/${cal}/events/${encodeURIComponent(id)}`), "get occurrence");
+    if (!inst.recurringEventId || !inst.originalStartTime) throw new RemoteError("繰り返しの予定ではありません");
+    const masterId = inst.recurringEventId;
+    const master = this.ok(
+      await this.call<GEvent & { start: { date?: string; dateTime?: string; timeZone?: string }; recurrence?: string[] }>("GET", `/calendars/${cal}/events/${encodeURIComponent(masterId)}`),
+      "get series",
+    );
+    const allDay = !!inst.originalStartTime.date;
+    const splitAt = new Date(allDay ? `${inst.originalStartTime.date}T00:00:00Z` : inst.originalStartTime.dateTime!);
+    // occurrences the rule produced before the split (cancelled ones too: COUNT counts them)
+    const q = new URLSearchParams({ timeMax: splitAt.toISOString(), showDeleted: "true", maxResults: "2500" });
+    const before = (this.ok(await this.call<{ items?: unknown[] }>("GET", `/calendars/${cal}/events/${encodeURIComponent(masterId)}/instances?${q}`), "list occurrences").items ?? []).length;
+    if (before === 0) throw new RemoteError("最初の回からの変更は、元のカレンダーでシリーズ全体を変更してください");
+    const lines = master.recurrence ?? [];
+    const rule = lines.find((l) => l.startsWith("RRULE:"));
+    if (!rule) throw new RemoteError("繰り返しの規則が読めません");
+    const { head, tail } = splitRule(rule.slice("RRULE:".length), before, splitAt, allDay);
+    const r = await this.call("PATCH", `/calendars/${cal}/events/${encodeURIComponent(masterId)}`, { recurrence: lines.map((l) => (l === rule ? `RRULE:${head}` : l)) }, { "if-match": master.etag });
+    if (r.status === 404 || r.status === 410) throw new RemoteConflict("deleted on Google");
+    this.ok(r, "shorten series");
+    if (replacement && tail) {
+      // recurring events need a time zone: the series' own, so it repeats at the same local time
+      const tz = master.start.timeZone ?? "UTC";
+      const body = toGoogle(replacement) as { start: Record<string, unknown>; end: Record<string, unknown> } & Record<string, unknown>;
+      if (!replacement.allDay) {
+        body.start.timeZone = tz;
+        body.end.timeZone = tz;
+      }
+      this.ok(await this.call("POST", `/calendars/${cal}/events`, { ...body, recurrence: [`RRULE:${tail}`] }), "new series");
+    }
   }
 
   async remove(calendarId: string, id: string, etag: string | null) {
