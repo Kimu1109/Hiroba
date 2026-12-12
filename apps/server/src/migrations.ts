@@ -430,4 +430,18 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE plugins ADD COLUMN source_sha256 text;
     `,
   },
+  {
+    id: "0015_board_links",
+    sql: `
+      -- which boards link to which (buttons that open another board, M7): for "links to this board"
+      CREATE TABLE board_links (
+        from_board_id text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        to_board_id   text NOT NULL,
+        PRIMARY KEY (from_board_id, to_board_id)
+      );
+      CREATE INDEX board_links_to ON board_links(to_board_id);
+      -- boards whose links have not been read yet (existing, imported or made from a template)
+      ALTER TABLE boards ADD COLUMN links_indexed boolean NOT NULL DEFAULT false;
+    `,
+  },
 ];

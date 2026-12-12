@@ -9,7 +9,7 @@
  */
 import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { BoardGuard, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
+import { BoardGuard, boardLinksOf, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
 import { newId } from "./ids.ts";
 import type { Guests } from "./guests.ts";
 import type { Secrets } from "./secrets.ts";
@@ -133,6 +133,36 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       [boardId, state],
     );
     await db.query("UPDATE boards SET updated_at = now() WHERE id = $1", [boardId]);
+    await indexLinks(boardId, doc);
+  }
+
+  // ---- links between boards (M7, D53) ----
+  const knownLinks = new Map<string, string>(); // board -> its link list as last written
+
+  /** Record which boards this board's buttons open (only when that changed). */
+  async function indexLinks(boardId: string, doc: Y.Doc) {
+    const links = boardLinksOf(doc, boardId).sort();
+    const key = links.join(",");
+    if (knownLinks.get(boardId) === key) return;
+    await db.tx(async (q) => {
+      await q.query("DELETE FROM board_links WHERE from_board_id = $1", [boardId]);
+      if (links.length) await q.query("INSERT INTO board_links (from_board_id, to_board_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING", [boardId, links]);
+      await q.query("UPDATE boards SET links_indexed = true WHERE id = $1", [boardId]);
+    });
+    knownLinks.set(boardId, key);
+  }
+
+  /** Read the links of boards that were never indexed (from before M7, imports, templates). */
+  async function indexPendingLinks(limit = 200) {
+    const rows = await db.query<{ board_id: string; state: Buffer }>(
+      "SELECT d.board_id, d.state FROM board_docs d JOIN boards b ON b.id = d.board_id WHERE NOT b.links_indexed AND b.deleted_at IS NULL LIMIT $1",
+      [limit],
+    );
+    for (const r of rows) {
+      const live = hocuspocus.documents.get(r.board_id);
+      await indexLinks(r.board_id, live ?? docFromState(r.state)).catch(() => {});
+    }
+    return rows.length;
   }
 
   const hocuspocus = new Hocuspocus<SyncContext>({
@@ -416,7 +446,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor, closeUserEverywhere };
+  return { hocuspocus, guards, stats, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor, closeUserEverywhere };
 }
 
 export type Sync = ReturnType<typeof createSync>;

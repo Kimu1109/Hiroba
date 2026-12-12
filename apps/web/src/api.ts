@@ -112,6 +112,12 @@ export const api = {
   logout: () => call("POST", "/api/auth/logout"),
 
   boards: () => call<{ boards: Board[] }>("GET", "/api/boards"),
+  /** where linked boards open for you (M7): null for boards you cannot open */
+  boardLinks: (ids: string[]) =>
+    call<{ links: Record<string, { title: string; path: string; public: boolean } | null> }>("GET", `/api/board-links?ids=${ids.map(encodeURIComponent).join(",")}`),
+  boardFrames: (id: string) =>
+    call<{ board: { title: string; path: string; public: boolean }; frames: { id: string; title: string }[] }>("GET", `/api/boards/${encodeURIComponent(id)}/frames`),
+  backlinks: (id: string) => call<{ boards: { id: string; title: string; path: string; public: boolean }[] }>("GET", `/api/boards/${encodeURIComponent(id)}/backlinks`),
   createBoard: (title: string) => call<{ board: Board }>("POST", "/api/boards", { title }),
   board: (id: string) => call<{ board: Board }>("GET", `/api/boards/${id}`),
   updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"]; slug?: string | null; guestPolicy?: Partial<GuestPolicy> }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),

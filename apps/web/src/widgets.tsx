@@ -12,7 +12,7 @@ import { CalendarWidget } from "./components/CalendarWidget.tsx";
 import { EmbedWidget } from "./components/EmbedWidget.tsx";
 import { PluginWidget } from "./components/PluginWidget.tsx";
 import { Ico } from "./icons.tsx";
-import { IconArrowRight, IconExternalLink, IconLock } from "@tabler/icons-react";
+import { IconArrowRight, IconExternalLink, IconLayoutBoard, IconLock } from "@tabler/icons-react";
 
 export interface WidgetViewProps {
   w: WidgetData;
@@ -90,7 +90,7 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
           <span>{(w.props.label as string) || "ボタン"}</span>
           {a && (
             <span className="button-kind">
-              <Ico icon={a.kind === "openUrl" ? IconExternalLink : IconArrowRight} size={16} />
+              <Ico icon={a.kind === "openUrl" ? IconExternalLink : a.kind === "openBoard" ? IconLayoutBoard : IconArrowRight} size={16} />
             </span>
           )}
         </div>

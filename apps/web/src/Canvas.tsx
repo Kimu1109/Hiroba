@@ -21,6 +21,7 @@ import { StoreContext } from "./richtext.tsx";
 import { ConnectorLayer, connectorBox, connectorPoints, type Pt } from "./connectors.tsx";
 import type { ConnectorEnd } from "@hiroba/shared";
 import { isHttpUrl } from "@hiroba/shared";
+import { brokenLink, openBoardLink } from "./board-links.ts";
 
 export type Tool = "select" | "hand" | "pen" | WidgetType;
 
@@ -264,6 +265,10 @@ export function BoardCanvas(p: Props) {
     (a: JumpTarget) => {
       if (a.kind === "openUrl") {
         window.open(a.url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (a.kind === "openBoard") {
+        void openBoardLink(a).then((ok) => ok || brokenLink());
         return;
       }
       history.pushState(null, "", cameraHash(camera)); // so Back returns here

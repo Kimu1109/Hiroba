@@ -2,6 +2,7 @@
 import type { WidgetData } from "@hiroba/shared";
 import type { BoardStore } from "../store.ts";
 import { Ico } from "../icons.tsx";
+import { BoardLinks } from "./BoardLinks.tsx";
 import { IconChevronDown, IconChevronUp, IconPresentation, IconX } from "@tabler/icons-react";
 
 export function tocFrames(store: BoardStore): WidgetData[] {
@@ -29,7 +30,9 @@ export function Toc({
   onClose,
   canReorder = false,
   onPresent,
+  boardId,
 }: {
+  boardId?: string;
   store: BoardStore;
   onJump(id: string): void;
   onClose(): void;
@@ -95,6 +98,7 @@ export function Toc({
           )}
         </>
       )}
+      {boardId && <BoardLinks boardId={boardId} store={store} onJump={onJump} />}
     </nav>
   );
 }

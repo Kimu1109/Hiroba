@@ -53,7 +53,9 @@ export interface ConnectorEnd {
 export type JumpTarget =
   | { kind: "jumpToPoint"; x: number; y: number; zoom?: number }
   | { kind: "jumpToWidget"; widgetId: string }
-  | { kind: "openUrl"; url: string };
+  | { kind: "openUrl"; url: string }
+  /** another board of this server (M7, D53), optionally at one of its widgets (usually a frame) */
+  | { kind: "openBoard"; boardId: string; widgetId?: string };
 
 /** Plain-JSON snapshot of a widget (Y.Text flattened to string). */
 export interface WidgetData {

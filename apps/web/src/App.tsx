@@ -42,9 +42,9 @@ function Routes() {
   if (path === "/bench") return <BenchPage />;
   if (path === "/boards") return user ? <BoardsPage /> : null;
   if ((m = match("/b/:id/presenter", path))) return user ? <PresenterPage boardId={m.id!} /> : null;
-  if ((m = match("/b/:id", path))) return <BoardPage id={m.id!} />;
+  if ((m = match("/b/:id", path))) return <BoardPage key={m.id} id={m.id!} />;
   if ((m = match("/invite/:token", path))) return <InvitePage token={m.token!} />;
-  if ((m = match("/s/:slug", path))) return <PublicPage slug={m.slug!} />;
+  if ((m = match("/s/:slug", path))) return <PublicPage key={m.slug} slug={m.slug!} />;
   if ((m = match("/reset/:token", path))) return <ResetPage token={m.token!} />;
   if (path === "/admin") return user ? <AdminPage /> : null;
   if (path === "/") return top ? <PublicPage slug={top} /> : null;

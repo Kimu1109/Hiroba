@@ -41,6 +41,7 @@ import { publishRoutes } from "./routes/publish.ts";
 import { pluginRoutes } from "./routes/plugins.ts";
 import { notificationRoutes } from "./routes/notifications.ts";
 import { noteRoutes } from "./routes/notes.ts";
+import { linkRoutes } from "./routes/links.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
@@ -161,6 +162,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   pluginRoutes(app, db, config);
   notificationRoutes(app, db);
   noteRoutes(app, db, sync);
+  linkRoutes(app, db, sync, secrets);
   oidcRoutes(app, db, auth, config);
 
   // ---- web app ----
@@ -239,6 +241,10 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
 
   // housekeeping
   const purge = setInterval(() => auth.purgeExpired().catch(() => {}), 6 * 3600_000);
+  // links of boards never read yet (from before M7, imports, templates): now and every 10 minutes
+  const indexLinks = () => sync.indexPendingLinks().catch((e) => app.log.warn(e, "indexing board links failed"));
+  void indexLinks();
+  const linkTimer = setInterval(indexLinks, 10 * 60_000);
   calendars.start();
 
   return {
@@ -251,6 +257,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     calendars,
     async close() {
       clearInterval(purge);
+      clearInterval(linkTimer);
       await calendars.stop();
       // 1. save every open board now (edits may be waiting in the save debounce)
       await sync.storeAll();

@@ -19,7 +19,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { z } from "zod";
-import { boardOutline, renderStaticSite, type StaticEvent, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
+import { boardLinksOf, boardOutline, renderStaticSite, type StaticEvent, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
 import { cloneWidgetMap } from "@hiroba/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
@@ -136,6 +136,22 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       if (list.length < 30) list.push({ title: r.privacy_mode === "busy" ? "予定あり" : r.title, startsAt: r.starts_at, endsAt: r.ends_at, allDay: r.all_day });
     }
 
+    // buttons to other boards link to those boards' public pages (others are left without a link)
+    const linked = boardLinksOf(doc, id);
+    const publicPages = new Map(
+      (linked.length
+        ? await db.query<{ id: string; slug: string }>(
+            "SELECT id, slug FROM boards WHERE id = ANY($1) AND deleted_at IS NULL AND slug IS NOT NULL AND visibility IN ('public-view', 'public-edit')",
+            [linked],
+          )
+        : []
+      ).map((r) => [r.id, r.slug]),
+    );
+    const boardHref = (t: { boardId: string; widgetId?: string }) => {
+      const slug = publicPages.get(t.boardId);
+      return slug ? `${config.publicUrl}/s/${slug}${t.widgetId ? `#w=${encodeURIComponent(t.widgetId)}` : ""}` : null;
+    };
+
     const outline = boardOutline(doc);
     const text = outline.sections.flatMap((s) => [s.title, ...s.texts]).join(" ").replace(/\s+/g, " ").trim();
     const site = renderStaticSite(doc, {
@@ -145,6 +161,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       events,
       embedHosts: config.embedHosts,
       generatedAt: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+      boardHref,
     });
     const files: Zippable = { "index.html": strToU8(site.html) };
     for (const src of site.images) {

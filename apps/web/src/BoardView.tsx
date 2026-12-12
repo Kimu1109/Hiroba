@@ -42,6 +42,7 @@ import {
   IconLayoutBoard,
   IconLayoutCards,
   IconLayoutGrid,
+  IconLink,
   IconLine,
   IconListNumbers,
   IconLock,
@@ -66,6 +67,8 @@ import {
 } from "@tabler/icons-react";
 import { BoardContext, type BoardContextValue } from "./board-context.tsx";
 import { appPath, appUrl } from "./base.ts";
+import { useBoardLinks } from "./board-links.ts";
+import { BoardLinkDialog } from "./components/BoardLinkDialog.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -123,6 +126,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const statusRef = useRef(status);
   statusRef.current = status;
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  useEffect(() => {
+    // messages from parts outside this component (a board link that did not open)
+    const on = (e: Event) => setToast((e as CustomEvent<{ text: string; error?: boolean }>).detail);
+    window.addEventListener("hiroba:toast", on);
+    return () => window.removeEventListener("hiroba:toast", on);
+  }, []);
   const lostRef = useRef(onAccessLost);
   lostRef.current = onAccessLost;
 
@@ -764,6 +773,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
       {minimapOpen && <Minimap store={store} camera={camera} />}
       {tocOpen && (
         <Toc
+          boardId={bench ? undefined : board.id}
           store={store}
           canReorder={isMemberEditor && !publicMode && !bench}
           onPresent={(i) => startPresentation(i)}
@@ -874,7 +884,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             </label>
           )}
           {one?.type === "button" && (
-            <ButtonEditor w={one} store={store} camera={camera} picking={pickTarget} setPicking={setPickTarget} run={(a) => apiRef.current?.runAction(a)} />
+            <ButtonEditor boardId={board.id} w={one} store={store} camera={camera} picking={pickTarget} setPicking={setPickTarget} run={(a) => apiRef.current?.runAction(a)} />
           )}
           <div className="row">
             <button onClick={() => store.bringToFront(selected.map((w) => w.id))}>
@@ -999,6 +1009,7 @@ function BoardTitle({ board, editable, onChange }: { board: Board; editable: boo
 }
 
 function ButtonEditor({
+  boardId,
   w,
   store,
   camera,
@@ -1006,6 +1017,7 @@ function ButtonEditor({
   setPicking,
   run,
 }: {
+  boardId: string;
   w: WidgetData;
   store: Session["store"];
   camera: Camera;
@@ -1014,12 +1026,20 @@ function ButtonEditor({
   run(a: JumpTarget): void;
 }) {
   const action = w.props.action as JumpTarget;
+  const [linking, setLinking] = useState(false);
+  const linked = useBoardLinks(action.kind === "openBoard" ? [action.boardId] : []).get(action.kind === "openBoard" ? action.boardId : "");
   const target =
     action.kind === "jumpToWidget"
       ? `${typeLabel(store.widgets.get(action.widgetId)?.type ?? "frame")}`
       : action.kind === "jumpToPoint"
         ? `座標 (${Math.round(action.x)}, ${Math.round(action.y)})`
-        : action.url;
+        : action.kind === "openBoard"
+          ? linked === undefined
+            ? "ボード (確認中…)"
+            : linked
+              ? `ボード「${linked.title || "無題"}」${action.widgetId ? " のフレーム" : ""}`
+              : "開けないボード (リンク切れ)"
+          : action.url;
   return (
     <>
       <label className="row">
@@ -1039,11 +1059,26 @@ function ButtonEditor({
         >
           今の表示位置
         </button>
+        <button onClick={() => setLinking(true)}>
+          <Ico icon={IconLink} />
+          別のボード
+        </button>
         <button onClick={() => run(action)} title="Ctrl+クリックでも実行">
           <Ico icon={IconPlayerPlay} />
           実行
         </button>
       </div>
+      {linking && (
+        <BoardLinkDialog
+          selfId={boardId}
+          current={action.kind === "openBoard" ? action : undefined}
+          onClose={() => setLinking(false)}
+          onPick={(a) => {
+            store.update(w.id, { props: { ...w.props, action: a } });
+            setLinking(false);
+          }}
+        />
+      )}
     </>
   );
 }

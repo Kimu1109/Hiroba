@@ -10,6 +10,7 @@ import { orderFrames } from "@hiroba/shared";
 import type { BoardStore } from "../store.ts";
 import { StoreContext } from "../richtext.tsx";
 import { WidgetView } from "../widgets.tsx";
+import { brokenLink, openBoardLink } from "../board-links.ts";
 
 const noop = () => {};
 const MIN_SCALE = 0.75; // 16px text * 0.75 = 12px
@@ -44,6 +45,7 @@ export function Reflow({ store, assetsUrl, onOpenUrl }: { store: BoardStore; ass
 
   const jump = (a: JumpTarget) => {
     if (a.kind === "openUrl") return onOpenUrl(a.url);
+    if (a.kind === "openBoard") return void openBoardLink(a).then((ok) => ok || brokenLink());
     const target =
       a.kind === "jumpToWidget" ? frameOf(a.widgetId) : sections.find((s) => a.x >= s.frame.x && a.y >= s.frame.y && a.x <= s.frame.x + s.frame.w && a.y <= s.frame.y + s.frame.h)?.frame.id;
     if (target) document.getElementById(`reflow-${target}`)?.scrollIntoView({ behavior: "smooth", block: "start" });

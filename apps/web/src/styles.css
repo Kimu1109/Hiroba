@@ -613,3 +613,21 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .plugin-url input { flex: 1 1 260px; }
 .catalog-urls textarea { flex: 1 1 320px; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .plugin-catalogs h3, .admin-plugins h3 { margin: 16px 0 6px; font-size: 15px; }
+
+/* links between boards (M7) */
+.board-links { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.board-links ul { list-style: none; margin: 0 0 6px; padding: 0; }
+.board-links li a, .board-links li button { display: flex; align-items: center; gap: 4px; padding: 3px 4px; font-size: 13px; color: var(--accent, #2563eb); text-decoration: none; border-radius: 6px; }
+.board-links li a:hover { background: rgba(37,99,235,.08); }
+.board-links .link-broken { color: #b45309; }
+.board-link { width: min(520px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.board-link-list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.board-link-list li button { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; border: none; background: none; text-align: left; padding: 6px 10px; min-height: 36px; border-radius: 0; }
+.board-link-list li button.on { background: rgba(37,99,235,.12); font-weight: 600; }
+.board-link-list li.muted { padding: 8px 10px; }
+.board-link-target { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow: auto; }
+.board-link-target legend { font-size: 13px; padding: 0 4px; }
+.row-end { display: flex; justify-content: flex-end; gap: 8px; }
+.board-link-list li button.on { color: inherit; border-color: transparent; }
+.board-link-target label.row { justify-content: flex-start; gap: 6px; flex-wrap: nowrap; }
+.board-link-target label.row input[type="radio"] { width: auto; min-height: 0; margin: 0; flex: none; }

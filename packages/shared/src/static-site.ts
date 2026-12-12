@@ -31,6 +31,8 @@ export interface StaticOptions {
   embedHosts?: readonly string[];
   /** e.g. "2026-12-10 12:00", shown in the footer */
   generatedAt?: string;
+  /** a button that opens another board (D53) → the URL of that board's public page (null: no link) */
+  boardHref?(target: { boardId: string; widgetId?: string }): string | null;
 }
 
 const esc = (s: unknown) =>
@@ -167,6 +169,7 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
   const jumpHref = (a: JumpTarget): string | null => {
     if (a.kind === "openUrl") return safeHref(a.url);
     if (a.kind === "jumpToWidget") return all.has(a.widgetId) ? anchor(sectionOf(a.widgetId) ?? null) : null;
+    if (a.kind === "openBoard") return safeHref(o.boardHref?.(a) ?? null);
     const f = topFrames.find((f) => a.x >= f.x && a.y >= f.y && a.x <= f.x + f.w && a.y <= f.y + f.h);
     return f ? anchor(f.id) : null;
   };

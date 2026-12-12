@@ -14,6 +14,7 @@ const jumpTarget = z.discriminatedUnion("kind", [
     kind: z.literal("openUrl"),
     url: z.string().max(2048).refine((u) => /^https?:\/\//i.test(u), "only http(s) URLs"),
   }),
+  z.object({ kind: z.literal("openBoard"), boardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), widgetId: id.optional() }),
 ]);
 
 const connectorEnd = z.object({ id: id.optional(), x: coord, y: coord });
