@@ -39,6 +39,27 @@ describe("static site rendering", () => {
     expect(html).toContain("<h1>イベント名</h1>"); // rich text kept its headings
     expect(html).toContain('<nav class="toc">');
   });
+  it("lays out the whole board to pan and zoom, with jumps that move the view", () => {
+    const doc = new Y.Doc();
+    applyTemplate(doc, "event", "u");
+    put(doc, "s", { type: "sticky", x: 5000, y: 3000, text: "</script><script>alert(1)</script>" });
+    put(doc, "jp", { type: "button", x: 40, y: 3000, w: 160, h: 48, props: { label: "地点へ", action: { kind: "jumpToPoint", x: 1200, y: 900, zoom: 2 } } });
+    const { html } = renderStaticSite(doc, { title: "イベント", imagePath: () => null, layout: "canvas" });
+    // one stage with every widget at its board position (no sections)
+    expect(html).not.toContain("<section");
+    expect(html).toMatch(/<div id="stage" data-w="\d+" data-h="\d+" data-ox="-?\d+" data-oy="-?\d+"/);
+    expect(html).toContain("<h1>イベント名</h1>");
+    // frames are listed for jumping, jump buttons become view jumps
+    const frames = [...html.matchAll(/<option value="([^"]+)">([^<]*)<\/option>/g)].map((m) => m[2]);
+    expect(frames).toEqual(["トップ", "詳細", "日程", "質問"]);
+    expect(html).toMatch(/<a class="w btn"[^>]*href="#w=[^"]+"[^>]*>詳細を見る<\/a>/);
+    expect(html).toContain('href="#x=1200&amp;y=900&amp;z=2"');
+    // the jump targets travel as JSON that cannot end the script element
+    const json = /<script type="application\/json" id="targets">([^<]*)<\/script>/.exec(html)![1]!;
+    expect(Object.keys(JSON.parse(json).r).length).toBeGreaterThanOrEqual(4);
+    expect(html).not.toMatch(/<script>alert/);
+    expect(html.match(/<script>/g)).toHaveLength(1); // only the pan/zoom script
+  });
 });
 
 describe("GET /api/boards/:id/static", () => {
@@ -92,6 +113,17 @@ describe("GET /api/boards/:id/static", () => {
     expect(imgs).toHaveLength(1);
     expect(html).toContain(`src="${imgs[0]}"`);
     expect((await sharp(Buffer.from(files[imgs[0]!]!)).metadata()).format).toBe("webp");
+  });
+
+  it("exports the whole board to pan and zoom when asked", async () => {
+    const r = await fetch(`${t.http}/api/boards/${boardId}/static?layout=canvas`, { headers: { cookie: owner.cookie } });
+    expect(r.headers.get("content-disposition")).toContain("-canvas.zip");
+    const files = unzipSync(new Uint8Array(await r.arrayBuffer()));
+    const html = strFromU8(files["index.html"]!);
+    expect(html).toContain('<div id="stage"');
+    expect(html).toContain("説明会");
+    expect(Object.keys(files).filter((n) => n.startsWith("images/"))).toHaveLength(1);
+    expect((await fetch(`${t.http}/api/boards/${boardId}/static?layout=poster`, { headers: { cookie: owner.cookie } })).status).toBe(400);
   });
 
   it("exports the published version of a board in draft mode", async () => {

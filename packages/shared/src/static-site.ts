@@ -1,11 +1,14 @@
 /**
  * Static site export (M4): one self-contained HTML page from a board document.
  *
- * Each frame (in presentation order) becomes a section that is scaled to the
+ * Two layouts. "article" (M4): each frame (in presentation order) becomes a section that is scaled to the
  * window by a few lines of inline script (without script it scrolls
  * sideways); widgets outside every frame go into a last section. Jump buttons
  * become in-page links, images are files next to the page, chat and live
- * widgets become static notes. Every value from the board is escaped, and
+ * widgets become static notes. "canvas" (M7, D55): the whole board as it is
+ * on screen, moved and zoomed with mouse, wheel, touch and keyboard by a small
+ * inline script (without script it scrolls at full size); frames are listed
+ * for jumping, and jump buttons move the view. Every value from the board is escaped, and
  * colours and sizes are checked, so the page cannot carry markup or styles
  * someone typed into the board.
  */
@@ -33,6 +36,8 @@ export interface StaticOptions {
   generatedAt?: string;
   /** a button that opens another board (D53) → the URL of that board's public page (null: no link) */
   boardHref?(target: { boardId: string; widgetId?: string }): string | null;
+  /** "article" (default): frames as sections one below another; "canvas": the whole board, to pan and zoom */
+  layout?: "article" | "canvas";
 }
 
 const esc = (s: unknown) =>
@@ -130,6 +135,45 @@ footer{text-align:center;color:#64748b;font-size:12px;padding:24px}`;
 
 const FIT_JS = `(function(){function fit(){document.querySelectorAll('.fit').forEach(function(f){var s=f.firstElementChild,w=+s.dataset.w,h=+s.dataset.h,k=Math.min(1,f.clientWidth/w);s.style.transform='scale('+k+')';f.style.height=(h*k)+'px';f.style.overflow='hidden'})}addEventListener('resize',fit);fit()})();`;
 
+const CANVAS_CSS = `
+html,body{height:100%}body.canvas{display:flex;flex-direction:column;overflow:hidden}
+.bar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);z-index:2;flex-wrap:wrap}.bar h1{font-size:17px;margin:0 auto 0 0}
+.bar .ctl{display:none;font:inherit;font-size:14px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;min-height:32px;min-width:32px;padding:2px 10px;cursor:pointer}.js .bar .ctl{display:inline-block}
+#vp{flex:1;position:relative;overflow:auto}.js #vp{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.js #vp.drag{cursor:grabbing}
+#stage{position:absolute;left:0;top:0;transform-origin:0 0}#stage .inner-frame{background:rgba(255,255,255,.6)}
+.note{position:fixed;left:8px;bottom:6px;font-size:11px;color:#64748b;background:rgba(255,255,255,.8);padding:2px 6px;border-radius:6px;pointer-events:none}`;
+
+// pan (drag, two fingers, trackpad scroll), zoom (wheel, pinch, + / - / 0 keys and buttons),
+// "#w=<id>" and "#x=..&y=..&z=.." jumps (links, the frame list, the address bar)
+const PANZOOM_JS = `(function(){
+var vp=document.getElementById('vp'),st=document.getElementById('stage'),T=JSON.parse(document.getElementById('targets').textContent);
+var W=+st.dataset.w,H=+st.dataset.h,OX=+st.dataset.ox,OY=+st.dataset.oy,x=0,y=0,k=1,pts={},moved=false;
+document.body.classList.add('js');
+function ck(v){return Math.min(8,Math.max(0.02,v))}
+function apply(a){st.style.transition=a?'transform .4s ease':'none';st.style.transform='translate('+x+'px,'+y+'px) scale('+k+')'}
+function fit(r,a,max){var m=32,vw=vp.clientWidth,vh=vp.clientHeight;k=ck(Math.min((vw-2*m)/r[2],(vh-2*m)/r[3],max));x=(vw-r[2]*k)/2-r[0]*k;y=(vh-r[3]*k)/2-r[1]*k;apply(a)}
+function all(a){fit([0,0,W,H],a,1)}
+function zoomAt(f,cx,cy,a){var n=ck(k*f);x=cx-(cx-x)*n/k;y=cy-(cy-y)*n/k;k=n;apply(a)}
+function go(h,a){var m=/^#w=([^&]+)/.exec(h),id=m&&decodeURIComponent(m[1]);if(id&&T.r[id]){fit(T.r[id],a,1.5);return true}
+m=/^#x=(-?[0-9.]+)&y=(-?[0-9.]+)(?:&z=([0-9.]+))?/.exec(h);if(m){k=ck(+m[3]||1);x=vp.clientWidth/2-(+m[1]-OX)*k;y=vp.clientHeight/2-(+m[2]-OY)*k;apply(a);return true}return false}
+vp.addEventListener('pointerdown',function(e){if(e.button>0)return;pts[e.pointerId]={x:e.clientX,y:e.clientY};moved=false});
+addEventListener('pointermove',function(e){var p=pts[e.pointerId];if(!p)return;var ids=Object.keys(pts);
+if(ids.length===1){var dx=e.clientX-p.x,dy=e.clientY-p.y;if(!moved&&Math.abs(dx)+Math.abs(dy)<5)return;moved=true;vp.classList.add('drag');x+=dx;y+=dy;p.x=e.clientX;p.y=e.clientY;apply()}
+else if(ids.length===2){var a=pts[ids[0]],b=pts[ids[1]],d0=Math.hypot(a.x-b.x,a.y-b.y),c0x=(a.x+b.x)/2,c0y=(a.y+b.y)/2;p.x=e.clientX;p.y=e.clientY;
+var d1=Math.hypot(a.x-b.x,a.y-b.y),r=vp.getBoundingClientRect();moved=true;x+=(a.x+b.x)/2-c0x;y+=(a.y+b.y)/2-c0y;if(d0>0)zoomAt(d1/d0,(a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top)}});
+function up(e){delete pts[e.pointerId];vp.classList.remove('drag')}
+addEventListener('pointerup',up);addEventListener('pointercancel',up);
+vp.addEventListener('click',function(e){if(moved){e.preventDefault();e.stopPropagation();moved=false}},true);
+vp.addEventListener('wheel',function(e){e.preventDefault();var r=vp.getBoundingClientRect();
+if(e.ctrlKey||e.metaKey||e.deltaMode>0||(!e.deltaX&&Math.abs(e.deltaY)>=40))zoomAt(Math.exp(-e.deltaY*(e.deltaMode?0.05:(e.ctrlKey?0.01:0.002))),e.clientX-r.left,e.clientY-r.top);else{x-=e.deltaX;y-=e.deltaY;apply()}},{passive:false});
+document.addEventListener('click',function(e){var l=e.target.closest&&e.target.closest('a[href^="#"]');if(!l)return;var h=l.getAttribute('href');if(h==='#'){e.preventDefault();return}if(go(h,true)){e.preventDefault();history.pushState(null,'',h)}});
+addEventListener('hashchange',function(){go(location.hash,true)});
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){var z=b.dataset.zoom;if(z==='all')all(true);else zoomAt(z==='in'?1.25:0.8,vp.clientWidth/2,vp.clientHeight/2,true)})});
+var sel=document.querySelector('select.ctl');if(sel)sel.addEventListener('change',function(){if(sel.value){var h='#w='+encodeURIComponent(sel.value);history.pushState(null,'',h);go(h,true);sel.value=''}});
+addEventListener('keydown',function(e){if(e.target.closest&&e.target.closest('input,select,textarea'))return;if(e.key==='+'||e.key==='=')zoomAt(1.25,vp.clientWidth/2,vp.clientHeight/2,true);else if(e.key==='-')zoomAt(0.8,vp.clientWidth/2,vp.clientHeight/2,true);else if(e.key==='0')all(true)});
+if(!go(location.hash,false))all(false);
+})();`;
+
 export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; images: string[] } {
   const ymap = getWidgetsMap(doc);
   const all = new Map<string, WidgetData>();
@@ -166,8 +210,11 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
     return last;
   };
   const anchor = (frameId: string | null) => (frameId ? `#s-${esc(frameId)}` : "#");
+  const canvas = o.layout === "canvas";
   const jumpHref = (a: JumpTarget): string | null => {
     if (a.kind === "openUrl") return safeHref(a.url);
+    if (canvas && a.kind === "jumpToWidget") return all.has(a.widgetId) ? `#w=${encodeURIComponent(a.widgetId)}` : null;
+    if (canvas && a.kind === "jumpToPoint") return `#x=${Math.round(num(a.x, 0, -1e7, 1e7))}&y=${Math.round(num(a.y, 0, -1e7, 1e7))}&z=${num(a.zoom, 1, 0.02, 16)}`;
     if (a.kind === "jumpToWidget") return all.has(a.widgetId) ? anchor(sectionOf(a.widgetId) ?? null) : null;
     if (a.kind === "openBoard") return safeHref(o.boardHref?.(a) ?? null);
     const f = topFrames.find((f) => a.x >= f.x && a.y >= f.y && a.x <= f.x + f.w && a.y <= f.y + f.h);
@@ -257,6 +304,54 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
     const sorted = [...members].sort((a, b) => (a.z < b.z ? -1 : 1));
     return `<div class="fit"><div class="stage" data-w="${Math.ceil(w)}" data-h="${Math.ceil(h)}" style="width:${px(w)};height:${px(h)}">${sorted.map((m) => widgetHtml(m, x, y)).join("")}${connectorsIn(ids, x, y)}</div></div>`;
   };
+
+  if (canvas) return { html: canvasPage(), images: [...images] };
+
+  /** The whole board on one stage, with the pan/zoom script and a list of frames to jump to. */
+  function canvasPage(): string {
+    const items = [...all.values()].filter((w) => w.type !== "connector");
+    const pad = 80;
+    const ox = items.length ? Math.min(...items.map((w) => w.x)) - pad : 0;
+    const oy = items.length ? Math.min(...items.map((w) => w.y)) - pad : 0;
+    const W = items.length ? Math.max(...items.map((w) => w.x + w.w)) + pad - ox : 800;
+    const H = items.length ? Math.max(...items.map((w) => w.y + w.h)) + pad - oy : 600;
+    const sorted = [...items].sort((a, b) => (a.type === "frame") !== (b.type === "frame") ? (a.type === "frame" ? -1 : 1) : a.z < b.z ? -1 : 1);
+    // where the view can jump: frames, and widgets that buttons jump to
+    const targetIds = new Set(frames.map((f) => f.id));
+    for (const w of items) {
+      const a = w.type === "button" ? (w.props.action as JumpTarget | undefined) : undefined;
+      if (a?.kind === "jumpToWidget" && all.has(a.widgetId)) targetIds.add(a.widgetId);
+    }
+    const rects: Record<string, number[]> = {};
+    for (const id of targetIds) {
+      const w = all.get(id)!;
+      rects[id] = [w.x - ox, w.y - oy, w.w, w.h].map((n) => Math.round(n));
+    }
+    const data = JSON.stringify({ r: rects }).replace(/</g, "\\u003c");
+    const listed = frames.filter((f) => f.props.showInToc !== false);
+    const nav = listed.length
+      ? `<select class="ctl" aria-label="フレームへ移動"><option value="">フレームへ移動…</option>${listed.map((f) => `<option value="${esc(f.id)}">${esc(f.props.title || "無題")}</option>`).join("")}</select>`
+      : "";
+    return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(o.title)}</title>
+${o.description ? `<meta name="description" content="${esc(o.description)}">` : ""}
+<meta property="og:title" content="${esc(o.title)}">
+<style>${CSS}${CANVAS_CSS}</style>
+</head>
+<body class="canvas">
+<header class="bar"><h1>${esc(o.title)}</h1>${nav}<button class="ctl" data-zoom="out" aria-label="縮小">−</button><button class="ctl" data-zoom="in" aria-label="拡大">+</button><button class="ctl" data-zoom="all">全体</button></header>
+<main id="vp"><div id="stage" data-w="${Math.ceil(W)}" data-h="${Math.ceil(H)}" data-ox="${Math.round(ox)}" data-oy="${Math.round(oy)}" style="width:${px(W)};height:${px(H)}">${sorted.map((w) => widgetHtml(w, ox, oy)).join("")}${connectorsIn(new Set(items.map((w) => w.id)), ox, oy)}</div></main>
+<footer class="note">Hiroba から書き出し${o.generatedAt ? ` (${esc(o.generatedAt)})` : ""} · ドラッグで移動、ホイール・ピンチで拡大縮小</footer>
+<script type="application/json" id="targets">${data}</script>
+<script>${PANZOOM_JS}</script>
+</body>
+</html>
+`;
+  }
 
   const descendants = (frameId: string) => [...all.values()].filter((w) => w.type !== "connector" && w.id !== frameId && sectionOf(w.id) === frameId);
   const sections = topFrames.map(

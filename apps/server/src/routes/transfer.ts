@@ -116,6 +116,8 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
   app.get("/api/boards/:id/static", async (req, reply) => {
     const user = requireUser(req);
     const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
+    // article: frames one below another (M4); canvas: the whole board to pan and zoom (M7)
+    const { layout } = parse(z.object({ layout: z.enum(["article", "canvas"]).default("article") }), req.query);
     const a = await boardAccess(db, id, user.id);
     if (!a) fail(404, "not_found");
     if (!a!.member || !atLeast(a!.role, "editor")) fail(403, "forbidden", "静的サイトを書き出せるのは編集者とオーナーです");
@@ -162,6 +164,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       embedHosts: config.embedHosts,
       generatedAt: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
       boardHref,
+      layout,
     });
     const files: Zippable = { "index.html": strToU8(site.html) };
     for (const src of site.images) {
@@ -169,7 +172,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       const buf = await readFile(join(assetDir(config, hash), "1024.webp")).catch(() => null);
       if (buf) files[`images/${hash}.webp`] = [buf, { level: 0 }];
     }
-    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "site"}-site.zip`;
+    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "site"}-${layout === "canvas" ? "canvas" : "site"}.zip`;
     return reply
       .header("Content-Type", "application/zip")
       .header("Content-Disposition", `attachment; filename="site.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)

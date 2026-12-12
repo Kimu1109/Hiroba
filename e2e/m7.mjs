@@ -90,6 +90,52 @@ if (!doc.links[hidden.id]) throw new Error("owner should see the board");
 const v2 = await visitor.api("GET", `/api/board-links?ids=${hidden.id}`);
 if (v2.links[hidden.id] !== null) throw new Error("a visitor must not learn about a private board");
 ok("links to boards someone cannot open tell them nothing about the board");
+// ---- static site to pan and zoom ----
+{
+  const { unzipSync } = require("fflate");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, dirname } = await import("node:path");
+  const r = await owner.ctx.request.get(`${URL}/api/boards/${about.id}/static?layout=canvas`);
+  if (!r.ok()) throw new Error(`static export: ${r.status()}`);
+  const dir = mkdtempSync(join(tmpdir(), "hiroba-canvas-"));
+  for (const [name, data] of Object.entries(unzipSync(new Uint8Array(await r.body())))) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), data);
+  }
+  const viewer = await context("offline viewer");
+  const P = viewer.page;
+  await P.goto(`file://${join(dir, "index.html")}`);
+  const tf = () => P.evaluate(() => document.getElementById("stage").style.transform);
+  const scale = async () => Number(/scale\(([\d.]+)\)/.exec(await tf())[1]);
+  await P.locator("#stage .w-frame, #stage .inner-frame").first().waitFor();
+  const k0 = await scale();
+  await P.mouse.move(700, 450);
+  await P.mouse.wheel(0, -300);
+  await P.waitForTimeout(100);
+  if (!((await scale()) > k0)) throw new Error("wheel did not zoom in");
+  const before = await tf();
+  await P.mouse.move(700, 450);
+  await P.mouse.down();
+  await P.mouse.move(500, 300, { steps: 5 });
+  await P.mouse.up();
+  if ((await tf()) === before) throw new Error("drag did not pan");
+  await P.getByRole("button", { name: "全体" }).click();
+  await P.getByLabel("フレームへ移動").selectOption({ label: "質問" });
+  await P.waitForTimeout(500);
+  const q = await P.locator(".inner-frame", { hasText: "質問" }).boundingBox();
+  if (!q || q.x < 0 || q.x + q.width > 1400 || q.width < 600) throw new Error(`the frame list did not bring 質問 into view: ${JSON.stringify(q)}`);
+  await P.getByLabel("フレームへ移動").selectOption({ label: "トップ" });
+  await P.waitForTimeout(500);
+  await P.locator("a.btn", { hasText: "詳細を見る" }).click();
+  await P.waitForTimeout(500);
+  if (!/#w=/.test(P.url())) throw new Error("a jump button did not move the view");
+  const d = await P.locator(".inner-frame", { hasText: "詳細" }).boundingBox();
+  if (!d || d.x < 0 || d.x + d.width > 1400) throw new Error("the jump button did not bring 詳細 into view");
+  await shot(P, "m7-3-canvas-export");
+  ok("the board exports as a page to pan and zoom (wheel, drag, frame list, jump buttons), working offline");
+}
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;

@@ -204,8 +204,12 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
               <Ico icon={IconWorldDownload} />
               静的サイトとして書き出す (.zip)
             </a>
+            <a className="button" href={appUrl(`/api/boards/${board.id}/static?layout=canvas`)} download>
+              <Ico icon={IconWorldDownload} />
+              ボード全体をパン・ズームできるサイトとして書き出す (.zip)
+            </a>
             <p className="small muted">
-              index.html と画像だけのサイトです。どこのウェブサーバーにも置けます。フレームが 1 つずつの節になり、ボタンはページ内リンクになります
+              index.html と画像だけのサイトです。どこのウェブサーバーにも置けます。1 つ目はフレームが 1 つずつの節になる読み物、2 つ目はボードと同じ配置のまま、ドラッグやピンチで動かして見るページです。ボタンはページ内リンクになります
               {board.publishMode === "draft" ? " (下書きモードなので、公開済みの版を書き出します)" : ""}。チャットは表示されず、カレンダーは 90 日先までの予定の一覧になります。
             </p>
             <TemplateBox boardId={board.id} />
