@@ -19,7 +19,7 @@ import type { BoardStore, Rect } from "./store.ts";
 import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
 import { StoreContext } from "./richtext.tsx";
 import { ConnectorLayer } from "./connectors.tsx";
-import { connectorBox, connectorPoints, endsBetween, type Pt } from "@hiroba/shared";
+import { bendFor, connectorBox, connectorGeometry, connectorPoints, endsBetween, pointAlong, type Pt } from "@hiroba/shared";
 import type { ConnectorEnd } from "@hiroba/shared";
 import { FONT_STACKS, insideShape, isHttpUrl } from "@hiroba/shared";
 import { brokenLink, openBoardLink } from "./board-links.ts";
@@ -76,6 +76,8 @@ type Gesture =
   | { kind: "connect"; from: ConnectorEnd; start: Pt }
   /** dragging one end of a selected connector to another widget or point */
   | { kind: "reconnect"; id: string; end: "from" | "to" }
+  /** dragging the bend of an elbow or curved connector */
+  | { kind: "bend"; id: string }
   | { kind: "resize"; id: string; sx: number; sy: number; ow: number; oh: number };
 
 const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
@@ -168,10 +170,9 @@ export function BoardCanvas(p: Props) {
     for (const id of store.connectorIds) {
       const c = store.widgets.get(id);
       if (!c) continue;
-      const [a, b] = connectorPoints(c, store.widgets);
+      const pts = connectorGeometry(c, store.widgets).points;
       ctx.beginPath();
-      ctx.moveTo((a.x - camera.x) * z, (a.y - camera.y) * z);
-      ctx.lineTo((b.x - camera.x) * z, (b.y - camera.y) * z);
+      pts.forEach((q, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, (q.x - camera.x) * z, (q.y - camera.y) * z));
       ctx.stroke();
     }
     for (const w of items) {
@@ -403,6 +404,10 @@ export function BoardCanvas(p: Props) {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
 
+  /** The path an arrow with these props would have now (the preview is computed exactly like the result). */
+  const previewPath = (props: Record<string, unknown>) =>
+    connectorGeometry({ id: "preview", type: "connector", x: 0, y: 0, w: 1, h: 1, rotation: 0, z: "", locked: false, style: {}, props, v: 1, createdBy: "", createdAt: 0, updatedBy: "", updatedAt: 0 }, store.widgets).d;
+
   const flushMove = useCallback(() => {
     if (s.pendingMove) {
       store.updateMany(s.pendingMove);
@@ -484,6 +489,11 @@ export function BoardCanvas(p: Props) {
     }
     const target = e.target as HTMLElement;
     const wid = target.closest<HTMLElement>("[data-wid]")?.dataset.wid;
+    const bendHandle = target.closest<HTMLElement>("[data-conn-bend]");
+    if (bendHandle && canEdit && !viewMode) {
+      s.gesture = { kind: "bend", id: bendHandle.dataset.connBend! };
+      return;
+    }
     const endHandle = target.closest<HTMLElement>("[data-conn-end]");
     if (endHandle && canEdit && !viewMode) {
       s.gesture = { kind: "reconnect", id: endHandle.dataset.connId!, end: endHandle.dataset.connEnd as "from" | "to" };
@@ -600,11 +610,20 @@ export function BoardCanvas(p: Props) {
         // preview the very arrow that letting go here makes (same ends, same target)
         const w = camera.toWorld(pt.x, pt.y);
         const hit = topWidgetAt(w.x, w.y);
-        const fw = g.from.id ? store.widgets.get(g.from.id) : undefined;
         const tw = hit && hit.id !== g.from.id ? hit : undefined;
-        const [a, b] = endsBetween(fw, g.from, tw, w);
-        connectRef.current?.setAttribute("d", `M${a.x} ${a.y} L${b.x} ${b.y}`);
+        const to: ConnectorEnd = tw ? { id: tw.id, x: tw.x + tw.w / 2, y: tw.y + tw.h / 2 } : { x: w.x, y: w.y };
+        connectRef.current?.setAttribute("d", previewPath({ from: g.from, to }));
         setHover(tw?.id ?? null);
+        break;
+      }
+      case "bend": {
+        const c = store.widgets.get(g.id);
+        if (!c) break;
+        const b = bendFor(connectorGeometry(c, store.widgets), camera.toWorld(pt.x, pt.y));
+        if (b !== null && b !== c.props.bend) {
+          s.pendingMove = [[c.id, { props: { ...c.props, bend: b } }]];
+          requestAnimationFrame(flushMove);
+        }
         break;
       }
       case "reconnect": {
@@ -613,10 +632,9 @@ export function BoardCanvas(p: Props) {
         const w = camera.toWorld(pt.x, pt.y);
         const hit = topWidgetAt(w.x, w.y);
         const other = c.props[g.end === "from" ? "to" : "from"] as ConnectorEnd;
-        const ow = other.id ? store.widgets.get(other.id) : undefined;
         const tw = hit && hit.id !== other.id ? hit : undefined;
-        const [a, b] = g.end === "to" ? endsBetween(ow, other, tw, w) : endsBetween(tw, w, ow, other);
-        connectRef.current?.setAttribute("d", `M${a.x} ${a.y} L${b.x} ${b.y}`);
+        const end: ConnectorEnd = tw ? { id: tw.id, x: tw.x + tw.w / 2, y: tw.y + tw.h / 2 } : { x: w.x, y: w.y };
+        connectRef.current?.setAttribute("d", previewPath({ ...c.props, [g.end]: end }));
         setHover(tw?.id ?? null);
         break;
       }
@@ -674,6 +692,9 @@ export function BoardCanvas(p: Props) {
         p.setSelection(sel);
         break;
       }
+      case "bend":
+        flushMove();
+        break;
       case "reconnect": {
         connectRef.current?.setAttribute("d", "");
         setHover(null);
@@ -698,7 +719,7 @@ export function BoardCanvas(p: Props) {
         const id = store.create({
           type: "connector",
           ...connectorBox(...endsBetween(fw, g.from, to.id ? hit : undefined, to)),
-          props: { from: g.from, to, arrow: "end", color: "#334155", width: 2 },
+          props: { from: g.from, to, startCap: "none", endCap: "arrow", color: "#334155", width: 2 },
         });
         p.setSelection(new Set([id]));
         p.setTool("select");
@@ -936,6 +957,16 @@ export function BoardCanvas(p: Props) {
               style={{ transform: `translate(${pt.x}px, ${pt.y}px) scale(var(--iz))` }}
             />
           ))}
+        {single?.type === "connector" &&
+          p.canEdit &&
+          !p.viewMode &&
+          !single.locked &&
+          (single.props.route === "elbow" || single.props.route === "curve") &&
+          (() => {
+            const g = connectorGeometry(single, store.widgets);
+            const at = single.props.route === "elbow" && g.points.length === 4 ? { x: (g.points[1]!.x + g.points[2]!.x) / 2, y: (g.points[1]!.y + g.points[2]!.y) / 2 } : pointAlong(g.points, 0.5);
+            return <div className="handle conn-bend" data-conn-bend={single.id} title="ドラッグして曲がり方を変える" style={{ transform: `translate(${at.x}px, ${at.y}px) scale(var(--iz))` }} />;
+          })()}
         {hover && store.widgets.get(hover) && <HoverOutline w={store.widgets.get(hover)!} />}
         <svg className="ink-preview">
           <path ref={connectRef} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />

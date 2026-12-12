@@ -18,7 +18,7 @@ const jumpTarget = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("openBoard"), boardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), widgetId: id.optional() }),
 ]);
 
-const connectorEnd = z.object({ id: id.optional(), x: coord, y: coord });
+const connectorEnd = z.object({ id: id.optional(), x: coord, y: coord, anchor: z.enum(["auto", "top", "right", "bottom", "left"]).optional() });
 
 const propsByType = {
   sticky: z.object({}).passthrough(),
@@ -33,9 +33,18 @@ const propsByType = {
   connector: z.object({
     from: connectorEnd,
     to: connectorEnd,
-    arrow: z.enum(["none", "end", "both"]),
-    color: z.string().max(32),
+    /** before M8: the ends' shapes in one word; now startCap / endCap (capsOf reads both) */
+    arrow: z.enum(["none", "end", "both"]).optional(),
+    color: z.string().regex(/^#[0-9a-f]{3,8}$/i, "色は #rrggbb の形"),
     width: z.number().positive().max(40),
+    // M8 (D59)
+    route: z.enum(["straight", "elbow", "curve"]).optional(),
+    bend: z.number().min(-2).max(2).optional(),
+    dash: z.enum(["solid", "dashed", "dotted"]).optional(),
+    startCap: z.enum(["none", "arrow", "arrow-open", "dot", "diamond", "bar"]).optional(),
+    endCap: z.enum(["none", "arrow", "arrow-open", "dot", "diamond", "bar"]).optional(),
+    label: z.string().max(100).optional(),
+    labelAt: z.number().min(0).max(1).optional(),
   }),
   chat: z.object({ title: z.string().max(100) }),
   calendar: z.object({ title: z.string().max(100), view: z.enum(["month", "week"]) }),

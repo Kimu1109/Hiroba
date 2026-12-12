@@ -662,3 +662,11 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .shape-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
 .shape-grid button { min-height: 30px; padding: 2px; display: flex; align-items: center; justify-content: center; }
 .shape-grid button.on { color: #fff; }
+/* arrow labels (M8): readable on any background, clickable like the line */
+.connector-label-box { overflow: visible; pointer-events: none; }
+.connector-label { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.connector-label span { background: #fff; padding: 1px 6px; border-radius: 6px; font-size: 13px; white-space: nowrap; pointer-events: auto; box-shadow: 0 0 0 1px rgba(15,23,42,.08); }
+.handle.conn-bend { border-radius: 3px; background: #2563eb; cursor: move; }
+.connector-editor { display: flex; flex-direction: column; gap: 6px; }
+.cap-picks { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.cap-picks button { padding: 0 4px; min-height: 26px; display: inline-flex; align-items: center; }

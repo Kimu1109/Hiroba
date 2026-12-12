@@ -16,7 +16,7 @@ import * as Y from "yjs";
 import { embedFrameUrl } from "./embed.ts";
 import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, FONT_STACKS, textCss, type FontKind } from "./style.ts";
 import { CALLOUT_TAILS, SHAPE_KINDS, shapePath, shapeTextBox } from "./shapes.ts";
-import { connectorPoints } from "./connector-geometry.ts";
+import { capMarkerDefs, capMarkerId, capsOf, connectorGeometry, lineColor, type Cap } from "./connector-geometry.ts";
 import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
 import { orderFrames } from "./outline.ts";
 
@@ -306,21 +306,28 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
 
   const connectorsIn = (ids: Set<string>, ox: number, oy: number) => {
     const lines: string[] = [];
+    const markers: [Cap, string][] = [];
     for (const c of all.values()) {
       if (c.type !== "connector") continue;
       const from = c.props.from as ConnectorEnd;
       const to = c.props.to as ConnectorEnd;
       if (!(from?.id && ids.has(from.id)) && !(to?.id && ids.has(to.id))) continue;
-      // the same ends as in the editor (connector-geometry.ts)
-      const [a, b] = connectorPoints(c, all);
-      const arrow = String(c.props.arrow);
+      // the same line as in the editor (connector-geometry.ts), moved to the section's origin
+      const g = connectorGeometry(c, all);
+      const col = lineColor(c.props.color);
+      const width = num(c.props.width, 2, 0.5, 40);
+      const [sc, ec] = capsOf(c.props);
+      markers.push([sc, col], [ec, col]);
+      const dash = DASH[String(c.props.dash ?? "solid")];
       lines.push(
-        `<line x1="${a.x - ox}" y1="${a.y - oy}" x2="${b.x - ox}" y2="${b.y - oy}" stroke="${color(c.props.color, "#334155")}" stroke-width="${num(c.props.width, 2, 0.5, 40)}"${arrow !== "none" ? ' marker-end="url(#ah)"' : ""}${arrow === "both" ? ' marker-start="url(#ah)"' : ""}/>`,
+        `<g transform="translate(${-ox} ${-oy})"><path d="${g.d}" fill="none" stroke="${col}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash.split(" ").map((n) => Number(n) * Math.max(1, width / 2)).join(" ")}"` : ""}${sc !== "none" ? ` marker-start="url(#${capMarkerId(sc, col)})"` : ""}${ec !== "none" ? ` marker-end="url(#${capMarkerId(ec, col)})"` : ""}/>` +
+          (typeof c.props.label === "string" && c.props.label
+            ? `<text x="${g.mid.x}" y="${g.mid.y}" text-anchor="middle" dominant-baseline="central" font-size="13" fill="${col}" stroke="#fff" stroke-width="4" paint-order="stroke">${esc(c.props.label)}</text>`
+            : "") +
+          `</g>`,
       );
     }
-    return lines.length
-      ? `<svg class="lines" width="1" height="1"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>${lines.join("")}</svg>`
-      : "";
+    return lines.length ? `<svg class="lines" width="1" height="1"><defs>${capMarkerDefs(markers)}</defs>${lines.join("")}</svg>` : "";
   };
 
   const stage = (members: WidgetData[], x: number, y: number, w: number, h: number) => {

@@ -20,7 +20,7 @@ import {
   type Visibility,
   type WidgetData,
 } from "@hiroba/shared";
-import { attachedIds, connectorBox, connectorPoints } from "@hiroba/shared";
+import { attachedIds, connectorBounds, connectorBox } from "@hiroba/shared";
 
 export interface Rect {
   x: number;
@@ -151,8 +151,7 @@ export class BoardStore {
   /** Index entry: a connector's box comes from where it is drawn, not from its stored hint. */
   private toEntry(w: WidgetData): Entry {
     if (w.type !== "connector") return toEntry(w);
-    const [a, b] = connectorPoints(w, this.widgets);
-    return { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y), id: w.id };
+    return { ...connectorBounds(w, this.widgets), id: w.id };
   }
 
   /** The connectors attached to these widgets. */
@@ -240,7 +239,7 @@ export class BoardStore {
       for (const [id, patch] of patches) {
         const m = ymap.get(id);
         if (!m) continue;
-        for (const [k, v] of Object.entries(patch)) m.set(k, v);
+        for (const [k, v] of Object.entries(patch)) m.set(k, withoutUndefined(v));
         m.set("updatedBy", this.userId);
         m.set("updatedAt", Date.now());
       }
@@ -257,7 +256,8 @@ export class BoardStore {
         const c = live.get(cid);
         const m = ymap.get(cid);
         if (!c || !m) continue;
-        const box = connectorBox(...connectorPoints(c, live));
+        const bb = connectorBounds(c, live);
+        const box = connectorBox({ x: bb.minX, y: bb.minY }, { x: bb.maxX, y: bb.maxY });
         if (box.x !== c.x || box.y !== c.y || box.w !== c.w || box.h !== c.h) for (const [k, v] of Object.entries(box)) m.set(k, v);
       }
     }, LOCAL_ORIGIN);
@@ -325,6 +325,12 @@ export class BoardStore {
     let z = minZ;
     this.updateMany(sorted.map((w) => [w.id, { z: (z = zBetween(undefined, z)) }]));
   }
+}
+
+/** Drop undefined entries of a props / style object (an option set back to its default is left out). */
+function withoutUndefined(v: unknown): unknown {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined));
 }
 
 const byZ = (a: WidgetData, b: WidgetData) => (a.z < b.z ? -1 : a.z > b.z ? 1 : 0);

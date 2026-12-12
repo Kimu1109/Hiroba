@@ -68,6 +68,7 @@ import { useBoardLinks } from "./board-links.ts";
 import { BoardLinkDialog } from "./components/BoardLinkDialog.tsx";
 import { StyleEditor } from "./components/StyleEditor.tsx";
 import { ShapeEditor } from "./components/ShapeEditor.tsx";
+import { ConnectorEditor } from "./components/ConnectorEditor.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -809,28 +810,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           <StyleEditor store={store} selected={selected} />
           {selected.some((w) => w.type === "shape") && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape")} />}
           {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
-          {one?.type === "connector" && (
-            <>
-              <div className="row">
-                {(["end", "both", "none"] as const).map((a) => (
-                  <button
-                    key={a}
-                    className={one.props.arrow === a ? "on" : ""}
-                    aria-label={{ end: "片矢印", both: "両矢印", none: "線のみ" }[a]}
-                    title={{ end: "片矢印", both: "両矢印", none: "線のみ" }[a]}
-                    onClick={() => store.update(one.id, { props: { ...one.props, arrow: a } })}
-                  >
-                    <Ico icon={{ end: IconArrowNarrowRight, both: IconArrowsHorizontal, none: IconLine }[a]} />
-                  </button>
-                ))}
-              </div>
-              <div className="row swatches">
-                {ALL_COLORS.map((c) => (
-                  <button key={c.id} className={one.props.color === c.strong ? "on" : ""} style={{ background: c.strong }} aria-label={`線: ${c.name}`} title={c.name} onClick={() => store.update(one.id, { props: { ...one.props, color: c.strong } })} />
-                ))}
-              </div>
-            </>
-          )}
+          {selected.some((w) => w.type === "connector") && <ConnectorEditor store={store} lines={selected.filter((w) => w.type === "connector")} />}
           {(one?.type === "chat" || one?.type === "calendar") && (
             <label className="row">
               タイトル
