@@ -19,7 +19,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { z } from "zod";
-import { boardLinksOf, boardOutline, renderStaticSite, type StaticEvent, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
+import { boardLinksOf, boardOutline, cleanStyle, renderStaticSite, type StaticEvent, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
 import { cloneWidgetMap } from "@hiroba/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
@@ -328,6 +328,9 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
           return void skipped++;
         }
         if (w.type === "image") copy.set("props", w.props);
+        // only values from the style table (D56) come in
+        const style = cleanStyle(w.style);
+        if (JSON.stringify(style) !== JSON.stringify(w.style)) copy.set("style", style);
         tw.set(wid, copy);
         kept.add(wid);
       });

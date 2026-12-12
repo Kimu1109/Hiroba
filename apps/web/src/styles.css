@@ -636,3 +636,21 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .connector-hit { stroke-width: calc(14px * var(--iz)); }
 .handle.conn-end { border-radius: 50%; cursor: crosshair; }
 .attach-target { position: absolute; left: 0; top: 0; transform-origin: 0 0; outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; pointer-events: none; background: rgba(37,99,235,.06); }
+
+/* text placement in stickies and shapes (M8) */
+.sticky, .shape { display: flex; flex-direction: column; }
+.sticky > .text, .sticky > .text-edit { height: auto; flex: none; }
+.va-top { justify-content: flex-start; }
+.va-middle { justify-content: center; }
+.va-bottom { justify-content: flex-end; }
+.sticky.va-top > .text-edit { flex: 1; }
+
+/* style editor (M8) */
+.style-editor { display: flex; flex-direction: column; gap: 6px; }
+.swatches { gap: 4px !important; }
+.swatches button { width: 24px; height: 24px; min-height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(15,23,42,.18); }
+.swatches button.on { outline: 2px solid var(--accent); outline-offset: 2px; background-clip: padding-box; }
+.text-swatches button { background: #fff; font-weight: 700; font-size: 14px; border-radius: 6px; }
+.text-swatches button.on { background: #fff; color: inherit; }
+.text-swatches button.auto { color: var(--muted); }
+.size-input { width: 64px; }

@@ -23,6 +23,7 @@ import { connectorBox, connectorPoints, endsBetween, type Pt } from "./connector
 import type { ConnectorEnd } from "@hiroba/shared";
 import { isHttpUrl } from "@hiroba/shared";
 import { brokenLink, openBoardLink } from "./board-links.ts";
+import { copyFormat, pasteFormat } from "./format-painter.ts";
 
 export type Tool = "select" | "hand" | "pen" | WidgetType;
 
@@ -805,6 +806,18 @@ export function BoardCanvas(p: Props) {
       if (e.key === "-") return camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8);
 
       const editable = P.canEdit && !P.viewMode;
+      // format painter (M8): Ctrl+Alt+C copies the look, Ctrl+Alt+V pastes it
+      if (mod && e.altKey && e.code === "KeyC" && sel.length === 1) {
+        e.preventDefault();
+        const w = store.widgets.get(sel[0]!);
+        if (w) copyFormat(w);
+        return;
+      }
+      if (mod && e.altKey && e.code === "KeyV" && sel.length && editable) {
+        e.preventDefault();
+        pasteFormat(store, sel);
+        return;
+      }
       if (sel.length && editable) {
         if (e.key === "Delete" || e.key === "Backspace") {
           store.remove(sel.filter((id) => !store.widgets.get(id)?.locked));

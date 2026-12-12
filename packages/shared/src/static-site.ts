@@ -14,7 +14,8 @@
  */
 import * as Y from "yjs";
 import { embedFrameUrl } from "./embed.ts";
-import { getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
+import { autoFontSize, cleanStyle, FONT_KINDS, textCss, type FontKind } from "./style.ts";
+import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
 import { orderFrames } from "./outline.ts";
 
 export interface StaticEvent {
@@ -38,6 +39,14 @@ export interface StaticOptions {
   boardHref?(target: { boardId: string; widgetId?: string }): string | null;
   /** "article" (default): frames as sections one below another; "canvas": the whole board, to pan and zoom */
   layout?: "article" | "canvas";
+}
+
+/** React-style CSS properties → a style attribute value (values come from the style table only). */
+function cssText(css: Record<string, string | number>): string {
+  return Object.entries(css)
+    .filter(([, v]) => v !== "" && v !== undefined)
+    .map(([k, v]) => `${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${typeof v === "number" && k === "fontSize" ? `${v}px` : esc(String(v)).replace(/&quot;/g, "'")}`)
+    .join(";");
 }
 
 const esc = (s: unknown) =>
@@ -123,7 +132,7 @@ section{max-width:1200px;margin:16px auto 40px;padding:0 16px}section>h2{font-si
 .w{position:absolute;overflow:hidden}
 .sticky{padding:12px;box-shadow:0 1px 1px rgba(0,0,0,.08),0 6px 12px -6px rgba(0,0,0,.25);white-space:pre-wrap;word-break:break-word}
 .text{white-space:pre-wrap;word-break:break-word}.rich{white-space:normal}.rich h1,.rich h2,.rich h3{margin:.2em 0}.rich p{margin:.3em 0}.rich ul,.rich ol{margin:.3em 0;padding-left:1.4em}
-.shape{border:2px solid;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;white-space:pre-wrap}.shape-ellipse{border-radius:50%}.shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none}
+.shape{border:2px solid;display:flex;flex-direction:column;justify-content:center;text-align:center;padding:8px;white-space:pre-wrap}.sticky{display:flex;flex-direction:column}.va-top{justify-content:flex-start}.va-middle{justify-content:center}.va-bottom{justify-content:flex-end}.shape-ellipse{border-radius:50%}.shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none}
 .img{width:100%;height:100%;object-fit:contain}
 a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;padding:0 12px;text-align:center}
 .inner-frame{border:1px dashed #94a3b8;border-radius:8px;background:rgba(0,0,0,.03)}.inner-frame>span{position:absolute;top:-1.6em;left:0;font-size:13px;color:#475569}
@@ -176,6 +185,8 @@ if(!go(location.hash,false))all(false);
 
 export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; images: string[] } {
   const ymap = getWidgetsMap(doc);
+  const metaFont = getMetaMap(doc).get("defaultFont");
+  const boardFont = (FONT_KINDS as readonly unknown[]).includes(metaFont) ? (metaFont as FontKind) : undefined;
   const all = new Map<string, WidgetData>();
   const rich = new Map<string, Y.XmlFragment>();
   ymap.forEach((m, id) => {
@@ -223,17 +234,21 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
 
   const widgetHtml = (w: WidgetData, ox: number, oy: number): string => {
     const box = `left:${px(w.x - ox)};top:${px(w.y - oy)};width:${px(w.w)};height:${px(w.h)}${w.rotation ? `;transform:rotate(${num(w.rotation, 0, -360, 360)}deg)` : ""}`;
-    const fs = num(w.style.fontSize, w.type === "text" ? 18 : 16, 6, 200);
+    // only values from the style table reach the page (old boards may hold anything)
+    const st = cleanStyle(w.style);
+    const auto = st.fontSize === "auto" ? autoFontSize(String(w.text ?? ""), w.w, w.h) : undefined;
+    const tcss = cssText(textCss(w.type, st, boardFont, auto));
+    const va = st.verticalAlign ?? (w.type === "shape" ? "middle" : "top");
     switch (w.type) {
       case "sticky":
-        return `<div class="w sticky" style="${box};background:${color(w.style.fill, "#fde68a")};font-size:${fs}px">${esc(w.text)}</div>`;
+        return `<div class="w sticky va-${va}" style="${box};background:${color(st.fill, "#fde68a")};${tcss}"><span>${esc(w.text)}</span></div>`;
       case "text": {
         const r = rich.get(w.id);
-        return r ? `<div class="w rich" style="${box};font-size:${fs}px">${richToHtml(r)}</div>` : `<div class="w text" style="${box};font-size:${fs}px">${esc(w.text)}</div>`;
+        return r ? `<div class="w rich" style="${box};${tcss}">${richToHtml(r)}</div>` : `<div class="w text" style="${box};${tcss}">${esc(w.text)}</div>`;
       }
       case "shape": {
         const shape = ["rect", "ellipse", "diamond"].includes(String(w.props.shape)) ? String(w.props.shape) : "rect";
-        return `<div class="w shape shape-${shape}" style="${box};background:${color(w.style.fill, "#bfdbfe")};border-color:${color(w.style.stroke, "#334155")};font-size:${fs}px">${esc(w.text)}</div>`;
+        return `<div class="w shape shape-${shape} va-${va}" style="${box};background:${color(st.fill, "#bfdbfe")};border-color:${color(st.stroke, "#334155")};${tcss}"><span>${esc(w.text)}</span></div>`;
       }
       case "image": {
         const src = String(w.props.src ?? "");
@@ -245,10 +260,10 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
       case "button": {
         const href = jumpHref(w.props.action as JumpTarget);
         const ext = (w.props.action as JumpTarget | undefined)?.kind === "openUrl";
-        return `<a class="w btn" style="${box}" href="${esc(href ?? "#")}"${ext ? ' rel="noopener noreferrer nofollow" target="_blank"' : ""}>${esc(w.props.label || "ボタン")}</a>`;
+        return `<a class="w btn" style="${box}${st.fill ? `;background:${st.fill}` : ""};${tcss}" href="${esc(href ?? "#")}"${ext ? ' rel="noopener noreferrer nofollow" target="_blank"' : ""}>${esc(w.props.label || "ボタン")}</a>`;
       }
       case "frame":
-        return `<div class="w inner-frame" style="${box};overflow:visible"><span>${esc(w.props.title)}</span></div>`;
+        return `<div class="w inner-frame" style="${box};overflow:visible${st.fill ? `;background:${st.fill}` : ""}"><span style="${cssText({ fontFamily: textCss("frame", st, boardFont).fontFamily ?? "" })}">${esc(w.props.title)}</span></div>`;
       case "ink": {
         const pts = (Array.isArray(w.props.points) ? w.props.points : []).filter((n): n is number => typeof n === "number" && Number.isFinite(n));
         return `<svg class="w" style="${box};overflow:visible" viewBox="0 0 ${w.w} ${w.h}"><path d="${inkPath(pts)}" fill="none" stroke="${color(w.props.color, "#111")}" stroke-width="${num(w.props.width, 3, 0.5, 200)}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;

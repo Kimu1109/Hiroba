@@ -8,3 +8,4 @@ export * from "./embed.ts";
 export * from "./templates.ts";
 export * from "./static-site.ts";
 export * from "./links.ts";
+export * from "./style.ts";

@@ -5,7 +5,7 @@
  * every other widget naturally.
  */
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
-import type { WidgetData } from "@hiroba/shared";
+import { autoFontSize, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
@@ -61,10 +61,11 @@ function sameProps(a: WidgetViewProps, b: WidgetViewProps) {
 
 function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: WidgetViewProps) {
   const fill = (w.style.fill as string) ?? undefined;
+  const boardFont = useBoardFont();
   switch (w.type) {
     case "sticky":
       return (
-        <div className="sticky" style={{ background: fill ?? "#fde68a" }}>
+        <div className={`sticky va-${(w.style.verticalAlign as string) ?? "top"}`} style={{ background: fill ?? "#fde68a" }}>
           <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
         </div>
       );
@@ -78,7 +79,7 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
     case "shape": {
       const shape = (w.props.shape as string) ?? "rect";
       return (
-        <div className={`shape shape-${shape}`} style={{ background: fill ?? "#bfdbfe", borderColor: (w.style.stroke as string) ?? "#334155" }}>
+        <div className={`shape shape-${shape} va-${(w.style.verticalAlign as string) ?? "middle"}`} style={{ background: fill ?? "#bfdbfe", borderColor: (w.style.stroke as string) ?? "#334155" }}>
           <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
         </div>
       );
@@ -88,8 +89,8 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
     case "button": {
       const a = w.props.action as { kind: string } | undefined;
       return (
-        <div className="wbutton" role="button">
-          <span>{(w.props.label as string) || "ボタン"}</span>
+        <div className="wbutton" role="button" style={fill ? { background: fill } : undefined}>
+          <span style={textCss("button", w.style as WidgetStyle, boardFont) as React.CSSProperties}>{(w.props.label as string) || "ボタン"}</span>
           {a && (
             <span className="button-kind">
               <Ico icon={a.kind === "openUrl" ? IconExternalLink : a.kind === "openBoard" ? IconLayoutBoard : IconArrowRight} size={16} />
@@ -101,7 +102,7 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
     case "frame":
       return (
         <div className="frame" style={{ background: fill ?? "rgba(0,0,0,0.03)" }}>
-          <div className="frame-title">{(w.props.title as string) || "フレーム"}</div>
+          <div className="frame-title" style={textCss("frame", w.style as WidgetStyle, boardFont) as React.CSSProperties}>{(w.props.title as string) || "フレーム"}</div>
         </div>
       );
     case "ink":
@@ -121,6 +122,11 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
   }
 }
 
+/** The board's default font (board settings), if it has one. */
+function useBoardFont(): FontKind | undefined {
+  return useStore()?.meta.defaultFont;
+}
+
 type TextBodyProps = Pick<WidgetViewProps, "w" | "editing" | "onTextChange" | "onEditEnd">;
 
 function TextBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
@@ -131,13 +137,15 @@ function TextBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
       ref.current.select();
     }
   }, [editing]);
-  const fontSize = (w.style.fontSize as number) ?? (w.type === "sticky" ? 16 : 18);
+  const boardFont = useBoardFont();
+  const auto = w.style.fontSize === "auto" ? autoFontSize(w.text ?? "", w.w, w.h) : undefined;
+  const css = textCss(w.type, w.style as WidgetStyle, boardFont, auto) as React.CSSProperties;
   if (editing) {
     return (
       <textarea
         ref={ref}
         className="text-edit"
-        style={{ fontSize }}
+        style={css}
         value={w.text ?? ""}
         onChange={(e) => onTextChange(w.id, e.target.value)}
         onBlur={onEditEnd}
@@ -150,7 +158,7 @@ function TextBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
     );
   }
   return (
-    <div className="text" style={{ fontSize }}>
+    <div className="text" style={css}>
       {w.text}
     </div>
   );
@@ -160,10 +168,11 @@ function RichBody({ w, editing, onEditEnd }: { w: WidgetData; editing: boolean; 
   const store = useStore();
   const fragment = store?.getRich(w.id);
   if (!store || !fragment) return null;
-  const fontSize = (w.style.fontSize as number) ?? 18;
+  // (hooks before the early return below)
+  const css = textCss("text", w.style as WidgetStyle, store?.meta.defaultFont) as React.CSSProperties;
   if (editing)
     return (
-      <div className="rich" style={{ fontSize }}>
+      <div className="rich" style={css}>
         <Suspense fallback={<div className="rich text"><RichView fragment={fragment} /></div>}>
           <RichEditor
             fragment={fragment}
@@ -179,7 +188,7 @@ function RichBody({ w, editing, onEditEnd }: { w: WidgetData; editing: boolean; 
       </div>
     );
   return (
-    <div className="rich text" style={{ fontSize }}>
+    <div className="rich text" style={css}>
       <RichView fragment={fragment} />
     </div>
   );

@@ -14,6 +14,8 @@ import {
   getWidgetsMap,
   widgetToJSON,
   zBetween,
+  FONT_KINDS,
+  type FontKind,
   type GuestPolicy,
   type Visibility,
   type WidgetData,
@@ -195,6 +197,8 @@ export class BoardStore {
       visibility: (m.get("visibility") as Visibility) ?? "private",
       guestPolicy: m.get("guestPolicy") as GuestPolicy | undefined,
       initialView: m.get("initialView") as { x: number; y: number; zoom: number } | undefined,
+      /** the board's default font (M8): one of the font kinds, else the app's */
+      defaultFont: (FONT_KINDS as readonly string[]).includes(m.get("defaultFont") as string) ? (m.get("defaultFont") as FontKind) : undefined,
     };
   }
 

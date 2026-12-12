@@ -4,6 +4,7 @@
  */
 import type { GuestPolicy, Role, Visibility, WidgetData } from "./model.ts";
 import { checkWidgetSchema } from "./schema.ts";
+import { changedStyleKeys, checkStyleValue } from "./style.ts";
 
 export interface Actor {
   role: Role;
@@ -69,6 +70,12 @@ export function validateChange(change: Change, env: ValidationEnv): string | nul
 
   const schemaErr = checkWidgetSchema(after);
   if (schemaErr) return schemaErr;
+  // style (D56): every value written must be in the style table; values an older
+  // board already has are left alone until someone changes them
+  for (const k of changedStyleKeys(before?.style, after.style)) {
+    const err = checkStyleValue(k, after.style[k]);
+    if (err) return err;
+  }
   if (after.id !== change.id) return "id mismatch";
   // updatedBy may stay as it was (e.g. rich-text edits arrive as their own
   // updates), but whoever sets it must set it to themselves

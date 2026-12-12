@@ -4,7 +4,7 @@
  * again on every write (BoardGuard), the UI only avoids offering what would be refused.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { embedFrameUrl, isHttpUrl, type JumpTarget, type WidgetData } from "@hiroba/shared";
+import { ALL_COLORS, embedFrameUrl, isHttpUrl, type JumpTarget, type WidgetData } from "@hiroba/shared";
 import { BoardCanvas, type CanvasApi, type Tool } from "./Canvas.tsx";
 import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
@@ -69,6 +69,7 @@ import { BoardContext, type BoardContextValue } from "./board-context.tsx";
 import { appPath, appUrl } from "./base.ts";
 import { useBoardLinks } from "./board-links.ts";
 import { BoardLinkDialog } from "./components/BoardLinkDialog.tsx";
+import { StyleEditor } from "./components/StyleEditor.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -99,7 +100,6 @@ const TOOLS: ToolDef[] = [
   { t: "embed", label: "埋め込み", key: "E", icon: TOOL_ICONS.embed },
 ];
 
-const SWATCHES = ["#fde68a", "#bbf7d0", "#bfdbfe", "#fecaca", "#e9d5ff", "#fed7aa", "#ffffff"];
 const COLORS = ["#e11d48", "#d97706", "#059669", "#0284c7", "#7c3aed", "#db2777", "#0d9488", "#4f46e5"];
 
 export interface BoardViewProps {
@@ -808,18 +808,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           <div className="row">
             <span className="muted">{selected.length === 1 ? typeLabel(one!.type) : `${selected.length} 個選択`}</span>
           </div>
-          {selected.some((w) => ["sticky", "shape", "frame"].includes(w.type)) && (
-            <div className="row swatches">
-              {SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  style={{ background: c }}
-                  aria-label={c}
-                  onClick={() => store.updateMany(selected.filter((w) => !w.locked).map((w) => [w.id, { style: { ...w.style, fill: c } }]))}
-                />
-              ))}
-            </div>
-          )}
+          <StyleEditor store={store} selected={selected} />
           {one?.type === "shape" && (
             <div className="row">
               {(["rect", "ellipse", "diamond"] as const).map((sh) => (
@@ -847,8 +836,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
                 ))}
               </div>
               <div className="row swatches">
-                {["#334155", "#2563eb", "#dc2626", "#16a34a", "#d97706"].map((c) => (
-                  <button key={c} style={{ background: c }} aria-label={c} onClick={() => store.update(one.id, { props: { ...one.props, color: c } })} />
+                {ALL_COLORS.map((c) => (
+                  <button key={c.id} className={one.props.color === c.strong ? "on" : ""} style={{ background: c.strong }} aria-label={`線: ${c.name}`} title={c.name} onClick={() => store.update(one.id, { props: { ...one.props, color: c.strong } })} />
                 ))}
               </div>
             </>
