@@ -16,7 +16,7 @@ import { z } from "zod";
 import { PLUGIN_ID } from "@hiroba/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
-import { safeRequest } from "../net.ts";
+import { catalogUrls as catalogsSetting, fetchPublic as fetchFile, newer } from "../distribution.ts";
 import { fail, parse, requireUser } from "../http.ts";
 
 const MAX_HTML = 512 * 1024;
@@ -63,12 +63,7 @@ const catalogEntry = z.object({
 });
 const catalogSchema = z.object({ name: z.string().max(100).default(""), plugins: z.array(catalogEntry).max(200) });
 
-/** a > b for x.y.z versions */
-export const newer = (a: string, b: string) => {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
-  for (let i = 0; i < 3; i++) if (x![i]! !== y![i]!) return x![i]! > y![i]!;
-  return false;
-};
+export { newer };
 
 export function pluginRoutes(app: FastifyInstance, db: Db, config: Config) {
   const admin = (req: Parameters<typeof requireUser>[0]) => {
@@ -152,24 +147,8 @@ export function pluginRoutes(app: FastifyInstance, db: Db, config: Config) {
 
   // ---- distribution (M6): catalogs and URLs ----
 
-  /** GET something on the internet with the SSRF rules (https only, outside tests). */
-  async function fetchPublic(url: string, maxBytes: number, what: string): Promise<Buffer> {
-    if (!/^https:\/\//i.test(url) && !config.allowPrivateFetch) fail(400, "https_only", `${what} は https の URL にしてください`);
-    let r;
-    try {
-      r = await safeRequest(url, { maxBytes, timeoutMs: 15_000, allowPrivate: config.allowPrivateFetch === true });
-    } catch (e) {
-      return fail(502, "fetch_failed", `${what} を取得できません: ${(e as Error).message}`);
-    }
-    if (r.status !== 200) fail(502, "fetch_failed", `${what} を取得できません (HTTP ${r.status})`);
-    if (r.truncated) fail(400, "too_large", `${what} が大きすぎます`);
-    return r.body;
-  }
-
-  const catalogUrls = async (): Promise<string[]> => {
-    const s = await db.one<{ value: string[] }>("SELECT value FROM instance_settings WHERE key = 'pluginCatalogs'");
-    return s?.value ?? config.pluginCatalogs;
-  };
+  const fetchPublic = (url: string, maxBytes: number, what: string) => fetchFile(config, url, maxBytes, what);
+  const catalogUrls = () => catalogsSetting(db, "pluginCatalogs", config.pluginCatalogs);
 
   app.get("/api/admin/plugin-catalogs", async (req) => {
     admin(req);

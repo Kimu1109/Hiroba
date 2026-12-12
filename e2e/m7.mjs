@@ -136,6 +136,31 @@ ok("links to boards someone cannot open tell them nothing about the board");
   ok("the board exports as a page to pan and zoom (wheel, drag, frame list, jump buttons), working offline");
 }
 
+// ---- template distribution: export a template file, add it on the admin page ----
+{
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  await O.goto(`${URL}/b/${about.id}`);
+  await O.waitForSelector(".status-synced");
+  await O.getByRole("button", { name: "管理" }).click();
+  await O.getByRole("tab", { name: "複製・書き出し" }).click();
+  await O.getByLabel("このサーバーの全員にテンプレートとして公開する").check();
+  const [dl] = await Promise.all([O.waitForEvent("download"), O.getByRole("link", { name: "テンプレートのファイルを書き出す (.zip)" }).click()]);
+  const file = join(mkdtempSync(join(tmpdir(), "hiroba-template-")), "event.template.zip");
+  await dl.saveAs(file);
+  await O.keyboard.press("Escape");
+  await O.goto(`${URL}/admin`);
+  await O.getByRole("tab", { name: "テンプレート" }).click();
+  await O.getByLabel("テンプレートのファイルを追加").setInputFiles(file);
+  await O.getByRole("status").getByText("「イベント紹介」をテンプレートに追加しました").waitFor();
+  await O.getByLabel("テンプレートのカタログの URL").fill("https://templates.invalid/catalog.json");
+  await O.getByRole("button", { name: "カタログを保存" }).click();
+  await O.locator(".template-catalogs .error", { hasText: "templates.invalid" }).waitFor();
+  await shot(O, "m7-4-templates-admin");
+  ok("a shared template exports as a file, and an admin adds a template file (catalog errors are shown)");
+}
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;

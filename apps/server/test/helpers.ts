@@ -55,6 +55,7 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     ngWords: ["ngword"],
     embedHosts: ["embed.example.org"],
     pluginCatalogs: [],
+    templateCatalogs: [],
     oidc: null,
     google: null,
     calendarPollMs: 0,

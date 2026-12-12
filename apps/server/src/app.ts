@@ -42,6 +42,7 @@ import { pluginRoutes } from "./routes/plugins.ts";
 import { notificationRoutes } from "./routes/notifications.ts";
 import { noteRoutes } from "./routes/notes.ts";
 import { linkRoutes } from "./routes/links.ts";
+import { templateCatalogRoutes } from "./routes/template-catalog.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
@@ -155,7 +156,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   calendarRoutes(app, db, sync, calendars);
   calendarLinkRoutes(app, db, calendars, config);
   embedRoutes(app, db, config);
-  transferRoutes(app, db, sync, config);
+  const archives = transferRoutes(app, db, sync, config);
+  templateCatalogRoutes(app, db, config, archives);
   templateRoutes(app, db, sync);
   commentRoutes(app, db, sync, secrets);
   publishRoutes(app, db, sync, secrets);

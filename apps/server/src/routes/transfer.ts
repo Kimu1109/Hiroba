@@ -39,7 +39,25 @@ const manifestSchema = z.object({
   version: z.number().int().min(1).max(VERSION),
   title: z.string().trim().min(1).max(200),
   guestPolicy: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** a template file (M7, D54): the board is offered as a template when installed */
+  template: z
+    .object({
+      id: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/).optional(),
+      description: z.string().trim().max(300).default(""),
+      version: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
+    })
+    .optional(),
 });
+export type ArchiveManifest = z.infer<typeof manifestSchema>;
+
+/** Where an installed template came from (M7): a catalog entry or a URL, for update checks. */
+export interface TemplateSource {
+  id: string | null;
+  version: string | null;
+  url: string | null;
+  sha256: string | null;
+  description: string;
+}
 const chatSchema = z
   .array(z.object({ room: z.string().min(1).max(64), author: z.string().trim().min(1).max(60), body: z.string().min(1).max(2000), at: z.string().datetime({ offset: true }) }))
   .max(200_000);
@@ -65,7 +83,20 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     if (!a || a.board.deleted_at) fail(404, "not_found");
     if (a!.role !== "owner" && !user.isAdmin) fail(403, "forbidden", "書き出せるのはオーナーだけです");
     const board = a!.board as BoardRow;
+    const zip = await buildArchive(board, { chat: true });
+    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "board"}.hiroba.zip`;
+    return reply
+      .header("Content-Type", "application/zip")
+      .header("Content-Disposition", `attachment; filename="board.hiroba.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .send(Buffer.from(zip));
+  });
 
+  /**
+   * The board as an archive. With chat: everything (the owner's export). Without:
+   * a template file, only the layout and its images, with `template` in the manifest.
+   */
+  async function buildArchive(board: BoardRow, o: { chat: true } | { chat: false; template: NonNullable<ArchiveManifest["template"]> }): Promise<Uint8Array> {
+    const id = board.id;
     const state = await sync.currentState(id);
     const doc = docFromState(state);
     const hashes = new Set<string>();
@@ -79,10 +110,16 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
 
     const files: Zippable = {};
     files["manifest.json"] = strToU8(
-      JSON.stringify({ format: FORMAT, version: VERSION, title: board.title, guestPolicy: board.guest_policy ?? null, exportedAt: new Date().toISOString(), app: "Hiroba" }, null, 2),
+      JSON.stringify(
+        o.chat
+          ? { format: FORMAT, version: VERSION, title: board.title, guestPolicy: board.guest_policy ?? null, exportedAt: new Date().toISOString(), app: "Hiroba" }
+          : { format: FORMAT, version: VERSION, title: board.title, template: o.template, exportedAt: new Date().toISOString(), app: "Hiroba" },
+        null,
+        2,
+      ),
     );
     files["board.yjs"] = [state, { level: 6 }];
-
+    if (o.chat) {
     const chat = await db.query<{ room_id: string; author_name: string; body: string; created_at: Date }>(
       "SELECT room_id, author_name, body, created_at FROM chat_messages WHERE board_id = $1 AND deleted_at IS NULL ORDER BY created_at",
       [id],
@@ -95,6 +132,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     files["calendar.json"] = strToU8(
       JSON.stringify(events.map((e) => ({ calendar: e.calendar_id, title: e.title, start: e.starts_at.toISOString(), end: e.ends_at.toISOString(), allDay: e.all_day, note: e.note }))),
     );
+    }
 
     if (hashes.size) {
       const rows = await db.query<{ hash: string; mime: string }>("SELECT hash, mime FROM assets WHERE hash = ANY($1)", [[...hashes]]);
@@ -104,13 +142,9 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       }
     }
 
-    const zip = zipSync(files);
-    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "board"}.hiroba.zip`;
-    return reply
-      .header("Content-Type", "application/zip")
-      .header("Content-Disposition", `attachment; filename="board.hiroba.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
-      .send(Buffer.from(zip));
-  });
+    // (the zip carries the time each file was added: the same board zipped twice differs)
+    return zipSync(files);
+  }
 
   // ---- static site (M4): one HTML page + images, to host anywhere ----
   app.get("/api/boards/:id/static", async (req, reply) => {
@@ -186,6 +220,18 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     const file = await req.file({ limits: { fileSize: maxBytes } });
     if (!file) fail(400, "no_file");
     const buf = await file!.toBuffer().catch(() => fail(413, "too_large", `読み込めるファイルは ${config.maxImportMb}MB までです`));
+    const { manifest: _manifest, ...result } = await importArchive(new Uint8Array(buf), user.id, null);
+    void _manifest;
+    return result;
+  });
+
+  /**
+   * Make a new private board of the archive's owner-to-be. With `template` (an
+   * admin installing a template file, M7) the board is offered as a template,
+   * and chat and calendar events are not brought in.
+   */
+  async function importArchive(buf: Uint8Array, userId: string, template: TemplateSource | null) {
+    const user = { id: userId };
 
     // unpack only the names we know, refusing oversized entries before inflating them
     const caps = (name: string): number | null => {
@@ -198,7 +244,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     let total = 0;
     let entries: Record<string, Uint8Array>;
     try {
-      entries = unzipSync(new Uint8Array(buf), {
+      entries = unzipSync(buf, {
         filter: (f) => {
           const cap = caps(f.name);
           if (cap === null) return false;
@@ -224,8 +270,8 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     const mres = manifestSchema.safeParse(json("manifest.json"));
     if (!mres.success) fail(400, "bad_archive", "Hiroba の書き出しファイルではないか、新しすぎる形式です");
     const manifest = mres.data!;
-    const chat = parse(chatSchema, json("chat.json") ?? []);
-    const calendar = parse(calendarSchema, json("calendar.json") ?? []);
+    const chat = template ? [] : parse(chatSchema, json("chat.json") ?? []);
+    const calendar = template ? [] : parse(calendarSchema, json("calendar.json") ?? []);
 
     // the document: rebuild it widget by widget from what passes the schema
     let source: Y.Doc;
@@ -303,6 +349,11 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     const title = manifest.title.slice(0, 200);
     await db.tx(async (q) => {
       await q.query("INSERT INTO boards (id, owner_id, title, guest_policy) VALUES ($1, $2, $3, $4)", [boardId, user.id, title, Object.keys(guestPolicy).length ? guestPolicy : null]);
+      if (template)
+        await q.query(
+          `UPDATE boards SET template_at = now(), template_description = $2, template_source_id = $3, template_version = $4, template_source_url = $5, template_source_sha256 = $6 WHERE id = $1`,
+          [boardId, template.description || manifest.template?.description || "", template.id, template.version, template.url, template.sha256],
+        );
       await q.query("INSERT INTO board_docs (board_id, state, updated_at) VALUES ($1, $2, now())", [boardId, Buffer.from(state)]);
       const existing = hashes.size ? await q.query<{ hash: string }>("SELECT hash FROM assets WHERE hash = ANY($1)", [[...hashes]]) : [];
       for (const { hash } of existing) await q.query("INSERT INTO board_assets (board_id, hash) VALUES ($1, $2) ON CONFLICT DO NOTHING", [boardId, hash]);
@@ -335,6 +386,9 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       imagesSkipped,
       chat: chat.filter((c) => kept.has(c.room)).length,
       events: calendar.filter((e) => kept.has(e.calendar)).length,
+      manifest,
     };
-  });
+  }
+
+  return { buildArchive, importArchive };
 }

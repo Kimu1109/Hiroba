@@ -1,20 +1,21 @@
 /** /admin: instance administration (admins only). */
 import { useCallback, useEffect, useState } from "react";
-import { IconCopy, IconDownload, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
-import { adminApi, errorMessage, moderationApi, pluginsApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
+import { IconCopy, IconDownload, IconUpload, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
+import { adminApi, errorMessage, moderationApi, pluginsApi, templateDistApi, templatesApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps } from "../router.ts";
 import { UserMenu } from "../components/UserMenu.tsx";
 import { Ico, TOOL_ICONS } from "../icons.tsx";
 import { loadPlugins } from "../components/PluginWidget.tsx";
 
-type Tab = "overview" | "users" | "boards" | "reports" | "plugins" | "settings";
+type Tab = "overview" | "users" | "boards" | "reports" | "plugins" | "templates" | "settings";
 const TABS: [Tab, string][] = [
   ["overview", "概要"],
   ["users", "ユーザー"],
   ["boards", "ボード"],
   ["reports", "通報"],
   ["plugins", "プラグイン"],
+  ["templates", "テンプレート"],
   ["settings", "設定"],
 ];
 const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
@@ -57,6 +58,7 @@ export function AdminPage() {
         {tab === "boards" && <BoardsTab onError={setError} />}
         {tab === "reports" && <ReportsTab onError={setError} />}
         {tab === "plugins" && <PluginsTab onError={setError} />}
+        {tab === "templates" && <TemplatesTab onError={setError} />}
         {tab === "settings" && <SettingsTab onError={setError} />}
       </section>
     </main>
@@ -514,3 +516,153 @@ function Catalogs({ onDone, onError, installed }: { onDone(): void; onError(e: s
   );
 }
 
+
+/** Template distribution (M7): template files from catalogs, URLs or uploads become templates for everyone. */
+function TemplatesTab({ onError }: { onError(e: string): void }) {
+  const [shared, setShared] = useState<{ id: string; title: string; description: string; ownerName: string }[] | null>(null);
+  const [urls, setUrls] = useState<string | null>(null);
+  const [entries, setEntries] = useState<CatalogEntry[] | null>(null);
+  const [errors, setErrors] = useState<{ catalog: string; message: string }[]>([]);
+  const [url, setUrl] = useState("");
+  const [sha256, setSha] = useState("");
+  const [busy, setBusy] = useState("");
+  const [done, setDone] = useState("");
+  const load = useCallback(() => {
+    templatesApi.list().then((r) => setShared(r.shared), (e) => onError(errorMessage(e)));
+    templateDistApi.catalog().then((r) => (setEntries(r.entries), setErrors(r.errors)), (e) => onError(errorMessage(e)));
+  }, [onError]);
+  useEffect(() => {
+    templateDistApi.catalogs().then((r) => setUrls(r.catalogs.join("\n")), (e) => onError(errorMessage(e)));
+    load();
+  }, [load, onError]);
+  const act = async (key: string, fn: () => Promise<{ template: { title: string } }>) => {
+    setBusy(key);
+    onError("");
+    setDone("");
+    try {
+      const r = await fn();
+      setDone(`「${r.template.title}」をテンプレートに追加しました`);
+      load();
+    } catch (e) {
+      onError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <div className="admin-plugins admin-templates">
+      <p className="small muted">
+        ほかのサーバーで作られたテンプレートを追加できます。追加したテンプレートは、全員の「新しいボード」の一覧に出ます。
+        テンプレートのファイルは、テンプレートとして公開したボードの「管理 → テンプレートのファイルを書き出す」で作れます。
+      </p>
+      <label className="button primary import-btn">
+        <Ico icon={IconUpload} />
+        {busy === "file" ? "追加中…" : "テンプレートのファイルを追加 (.zip)"}
+        <input
+          type="file"
+          accept=".zip,application/zip"
+          hidden
+          disabled={!!busy}
+          aria-label="テンプレートのファイルを追加"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void act("file", () => templateDistApi.install(f));
+          }}
+        />
+      </label>
+      <form
+        className="plugin-url"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void act("url", () => templateDistApi.installUrl({ url: url.trim(), ...(sha256.trim() ? { sha256: sha256.trim() } : {}) })).then(() => (setUrl(""), setSha("")));
+        }}
+      >
+        <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… (テンプレートのファイル)" required aria-label="テンプレートの URL" />
+        <input value={sha256} onChange={(e) => setSha(e.target.value)} placeholder="SHA-256 (任意: 指定すると一致しないときは追加しない)" pattern="[0-9a-fA-F]{64}" aria-label="テンプレートの SHA-256" />
+        <button disabled={!!busy}>{busy === "url" ? "取得中…" : "URL から追加"}</button>
+      </form>
+      {done && <p className="small ok-text" role="status">{done}</p>}
+      <section className="plugin-catalogs template-catalogs">
+        <h3>カタログ</h3>
+        <p className="small muted">カタログは、テンプレートの一覧 (JSON) です。信頼できる配布元の URL だけを登録してください。カタログに書かれた SHA-256 と一致しないファイルは追加しません。</p>
+        {urls !== null && (
+          <form
+            className="catalog-urls"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              onError("");
+              try {
+                await templateDistApi.setCatalogs(urls.split("\n").map((u) => u.trim()).filter(Boolean));
+                load();
+              } catch (err) {
+                onError(errorMessage(err));
+              }
+            }}
+          >
+            <textarea value={urls} onChange={(e) => setUrls(e.target.value)} rows={2} placeholder="https://example.com/hiroba-templates.json (1 行に 1 つ)" aria-label="テンプレートのカタログの URL" />
+            <button>カタログを保存</button>
+          </form>
+        )}
+        {errors.map((e) => (
+          <p key={e.catalog} className="error small">
+            {e.catalog}: {e.message}
+          </p>
+        ))}
+        {entries && entries.length > 0 && (
+          <ul className="list">
+            {entries.map((e) => (
+              <li key={`${e.catalog}-${e.id}`}>
+                <span>
+                  <strong>{e.name}</strong> <span className="badge">{e.version}</span>
+                  {e.update && <span className="badge">更新あり ({e.installed} → {e.version})</span>}
+                  <br />
+                  <span className="small muted">
+                    {e.catalog} · {e.description}
+                  </span>
+                </span>
+                {e.installed && !e.update ? (
+                  <span className="small muted">追加済み</span>
+                ) : (
+                  <button
+                    className={e.update ? "primary" : ""}
+                    disabled={!!busy}
+                    onClick={() => act(e.id, () => templateDistApi.installUrl({ url: e.url, sha256: e.sha256, id: e.id, version: e.version, description: e.description }))}
+                  >
+                    {busy === e.id ? "追加中…" : e.update ? "更新する" : "追加する"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <h3>サーバーのテンプレート</h3>
+      {shared === null ? (
+        <p className="muted">読み込み中…</p>
+      ) : shared.length === 0 ? (
+        <p className="muted">まだありません。</p>
+      ) : (
+        <ul className="list">
+          {shared.map((t) => (
+            <li key={t.id}>
+              <span>
+                <a {...linkProps(`/b/${t.id}`)}>
+                  <strong>{t.title}</strong>
+                </a>
+                <br />
+                <span className="small muted">
+                  {t.ownerName}
+                  {t.description ? ` · ${t.description}` : ""}
+                </span>
+              </span>
+              <a className="button" href={templateDistApi.fileUrl(t.id)} download title="テンプレートのファイルとして書き出す (共有・カタログ用)" aria-label={`${t.title} をテンプレートのファイルとして書き出す`}>
+                <Ico icon={IconDownload} size={16} />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

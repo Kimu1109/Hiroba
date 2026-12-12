@@ -1,7 +1,7 @@
 /** Board moderation for the owner (and instance admins): recent writers, reports, bans. */
 import { useCallback, useEffect, useState } from "react";
 import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconWorldDownload, IconEye, IconX } from "@tabler/icons-react";
-import { errorMessage, moderationApi, templatesApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
+import { errorMessage, moderationApi, templatesApi, templateDistApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
 import { Ico } from "../icons.tsx";
 import { navigate } from "../router.ts";
 import { appUrl } from "../base.ts";
@@ -276,6 +276,15 @@ function TemplateBox({ boardId }: { boardId: string }) {
               説明
               <input value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} onBlur={() => description !== state.description && void save(true)} />
             </label>
+          )}
+          {state.shared && (
+            <>
+              <a className="button" href={templateDistApi.fileUrl(boardId)} download>
+                <Ico icon={IconWorldDownload} />
+                テンプレートのファイルを書き出す (.zip)
+              </a>
+              <p className="small muted">ほかの Hiroba サーバーの管理者が「管理画面 → テンプレート」で追加できるファイルです (部品と画像だけ。チャットと予定は入りません)。</p>
+            </>
           )}
         </div>
       )}

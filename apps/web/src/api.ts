@@ -428,6 +428,21 @@ export const pluginsApi = {
   remove: (id: string) => call("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`),
 };
 
+/** template distribution (M7): admins install template files from catalogs, URLs or uploads */
+export const templateDistApi = {
+  catalogs: () => call<{ catalogs: string[] }>("GET", "/api/admin/template-catalogs"),
+  setCatalogs: (catalogs: string[]) => call<{ catalogs: string[] }>("PUT", "/api/admin/template-catalogs", { catalogs }),
+  catalog: () => call<{ entries: CatalogEntry[]; errors: { catalog: string; message: string }[] }>("GET", "/api/admin/template-catalog"),
+  installUrl: (b: { url: string; sha256?: string; id?: string; version?: string; description?: string }) =>
+    call<{ template: { id: string; title: string; templateId: string | null; version: string | null } }>("POST", "/api/admin/templates/install-url", b),
+  install: (file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ template: { id: string; title: string; templateId: string | null; version: string | null } }>("POST", "/api/admin/templates/install", f);
+  },
+  fileUrl: (boardId: string) => appUrl(`/api/boards/${encodeURIComponent(boardId)}/template-file`),
+};
+
 export interface Notification {
   id: string;
   kind: "mention" | "reply";

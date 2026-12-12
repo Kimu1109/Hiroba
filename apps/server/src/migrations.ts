@@ -444,4 +444,15 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE boards ADD COLUMN links_indexed boolean NOT NULL DEFAULT false;
     `,
   },
+  {
+    id: "0016_template_sources",
+    sql: `
+      -- templates installed from a catalog or a URL (M7): where they came from, for update checks
+      ALTER TABLE boards ADD COLUMN template_source_id text;
+      ALTER TABLE boards ADD COLUMN template_version text;
+      ALTER TABLE boards ADD COLUMN template_source_url text;
+      ALTER TABLE boards ADD COLUMN template_source_sha256 text;
+      CREATE INDEX boards_template_source ON boards(template_source_id) WHERE template_source_id IS NOT NULL;
+    `,
+  },
 ];
