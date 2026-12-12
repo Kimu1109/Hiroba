@@ -6,10 +6,10 @@
  */
 import { memo } from "react";
 import type { WidgetData } from "@hiroba/shared";
-import { connectorPoints } from "./connector-geometry.ts";
+import { connectorPoints } from "@hiroba/shared";
 import type { BoardStore } from "./store.ts";
 
-export { connectorBox, connectorPoints, type Pt } from "./connector-geometry.ts";
+export { connectorBox, connectorPoints, type Pt } from "@hiroba/shared";
 
 export const ConnectorLayer = memo(function ConnectorLayer({
   store,

@@ -67,10 +67,6 @@ input, select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 
 .rich-edit .tiptap, .rich-edit .ProseMirror { outline: none; min-height: 100%; }
 .w-text .rich.text { padding: 4px; }
 .rich-tools button { min-width: 34px; font-weight: 600; }
-.shape { width: 100%; height: 100%; border: 2px solid; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px; }
-.shape .text, .shape .text-edit { height: auto; text-align: center; }
-.shape-ellipse { border-radius: 50%; }
-.shape-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); border: none; }
 .image { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.15); pointer-events: none; }
 .w-image { cursor: default; }
 .wbutton {
@@ -638,7 +634,7 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .attach-target { position: absolute; left: 0; top: 0; transform-origin: 0 0; outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; pointer-events: none; background: rgba(37,99,235,.06); }
 
 /* text placement in stickies and shapes (M8) */
-.sticky, .shape { display: flex; flex-direction: column; }
+.sticky { display: flex; flex-direction: column; }
 .sticky > .text, .sticky > .text-edit { height: auto; flex: none; }
 .va-top { justify-content: flex-start; }
 .va-middle { justify-content: center; }
@@ -654,3 +650,15 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .text-swatches button.on { background: #fff; color: inherit; }
 .text-swatches button.auto { color: var(--muted); }
 .size-input { width: 64px; }
+
+/* shapes (M8, D57): the outline is what is drawn and what is clicked */
+.w-shape { pointer-events: none; }
+.shape-svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.shape-svg path { pointer-events: visible; }
+.shape-text { position: absolute; display: flex; flex-direction: column; text-align: center; pointer-events: auto; overflow: hidden; }
+.shape-text > .text, .shape-text > .text-edit { height: auto; flex: none; text-align: inherit; }
+.shape-text.va-top > .text-edit, .shape-text.va-middle > .text-edit, .shape-text.va-bottom > .text-edit { flex: 1; }
+.shape-editor { display: flex; flex-direction: column; gap: 6px; }
+.shape-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.shape-grid button { min-height: 30px; padding: 2px; display: flex; align-items: center; justify-content: center; }
+.shape-grid button.on { color: #fff; }

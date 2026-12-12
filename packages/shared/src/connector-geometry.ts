@@ -3,7 +3,8 @@
  * widgets it is attached to, so the drawn line, the hit area, the selection
  * and the spatial index all agree (one source of truth).
  */
-import type { ConnectorEnd, WidgetData } from "@hiroba/shared";
+import type { ConnectorEnd, WidgetData } from "./model.ts";
+import { shapeExit } from "./shapes.ts";
 
 export interface Pt {
   x: number;
@@ -12,12 +13,16 @@ export interface Pt {
 
 export const center = (w: { x: number; y: number; w: number; h: number }): Pt => ({ x: w.x + w.w / 2, y: w.y + w.h / 2 });
 
-/** Where the line from the widget's centre towards `toward` leaves its rectangle. */
-export function exitPoint(w: { x: number; y: number; w: number; h: number }, toward: Pt): Pt {
+/** Where the line from the widget's centre towards `toward` leaves its outline (a shape's real outline, else its rectangle). */
+export function exitPoint(w: { x: number; y: number; w: number; h: number; type?: string; props?: Record<string, unknown> }, toward: Pt): Pt {
   const c = center(w);
   const dx = toward.x - c.x;
   const dy = toward.y - c.y;
   if (dx === 0 && dy === 0) return c;
+  if (w.type === "shape" && w.props?.shape && w.props.shape !== "rect") {
+    const [ex, ey] = shapeExit(String(w.props.shape), w.w, w.h, dx, dy, w.props.tail as string | undefined);
+    return { x: w.x + ex, y: w.y + ey };
+  }
   const sx = dx !== 0 ? w.w / 2 / Math.abs(dx) : Infinity;
   const sy = dy !== 0 ? w.h / 2 / Math.abs(dy) : Infinity;
   const k = Math.min(sx, sy, 1);

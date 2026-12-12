@@ -9,3 +9,5 @@ export * from "./templates.ts";
 export * from "./static-site.ts";
 export * from "./links.ts";
 export * from "./style.ts";
+export * from "./shapes.ts";
+export * from "./connector-geometry.ts";

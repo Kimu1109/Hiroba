@@ -33,8 +33,6 @@ import {
   IconArrowNarrowRight,
   IconArrowsHorizontal,
   IconArticle,
-  IconCircle,
-  IconDiamond,
   IconDots,
   IconEdit,
   IconEye,
@@ -56,7 +54,6 @@ import {
   IconWorldUpload,
   IconPlus,
   IconShare,
-  IconSquare,
   IconStackBack,
   IconStackFront,
   IconTrash,
@@ -70,6 +67,7 @@ import { appPath, appUrl } from "./base.ts";
 import { useBoardLinks } from "./board-links.ts";
 import { BoardLinkDialog } from "./components/BoardLinkDialog.tsx";
 import { StyleEditor } from "./components/StyleEditor.tsx";
+import { ShapeEditor } from "./components/ShapeEditor.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -809,16 +807,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <span className="muted">{selected.length === 1 ? typeLabel(one!.type) : `${selected.length} 個選択`}</span>
           </div>
           <StyleEditor store={store} selected={selected} />
-          {one?.type === "shape" && (
-            <div className="row">
-              {(["rect", "ellipse", "diamond"] as const).map((sh) => (
-                <button key={sh} className={one.props.shape === sh ? "on" : ""} onClick={() => store.update(one.id, { props: { ...one.props, shape: sh } })}>
-                  <Ico icon={{ rect: IconSquare, ellipse: IconCircle, diamond: IconDiamond }[sh]} />
-                  {{ rect: "四角", ellipse: "楕円", diamond: "ひし形" }[sh]}
-                </button>
-              ))}
-            </div>
-          )}
+          {selected.some((w) => w.type === "shape") && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape")} />}
           {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
           {one?.type === "connector" && (
             <>

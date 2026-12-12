@@ -5,7 +5,7 @@
  * every other widget naturally.
  */
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
-import { autoFontSize, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
+import { autoFontSize, DASH, fillWithOpacity, shapePath, shapeTextBox, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
@@ -76,14 +76,8 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
       ) : (
         <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
       );
-    case "shape": {
-      const shape = (w.props.shape as string) ?? "rect";
-      return (
-        <div className={`shape shape-${shape} va-${(w.style.verticalAlign as string) ?? "middle"}`} style={{ background: fill ?? "#bfdbfe", borderColor: (w.style.stroke as string) ?? "#334155" }}>
-          <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
-        </div>
-      );
-    }
+    case "shape":
+      return <ShapeBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />;
     case "image":
       return <img className="image" src={imageSrc(w, imageScale, assetsUrl)} alt={(w.props.alt as string) ?? ""} draggable={false} decoding="async" loading="lazy" />;
     case "button": {
@@ -120,6 +114,35 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
     default:
       return null;
   }
+}
+
+/** A shape (D57): its outline as one SVG path (drawn and clicked), the text in the shape's text box. */
+function ShapeBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
+  const kind = (w.props.shape as string) ?? "rect";
+  const tail = w.props.tail as string | undefined;
+  const st = w.style as WidgetStyle;
+  const d = useMemo(() => shapePath(kind, w.w, w.h, tail), [kind, w.w, w.h, tail]);
+  const sw = st.strokeWidth ?? 2;
+  const dash = DASH[st.strokeStyle ?? "solid"];
+  const [bx, by, bw, bh] = shapeTextBox(kind, tail);
+  return (
+    <>
+      <svg className="shape-svg" width={w.w} height={w.h} viewBox={`0 0 ${w.w} ${w.h}`}>
+        <path
+          d={d}
+          fill={fillWithOpacity(st.fill ?? "#bfdbfe", st.fillOpacity)}
+          stroke={sw > 0 ? (st.stroke ?? "#334155") : "none"}
+          strokeWidth={sw}
+          strokeDasharray={dash ? dash.split(" ").map((n) => Number(n) * Math.max(1, sw / 2)).join(" ") : undefined}
+          strokeLinejoin="round"
+          strokeLinecap={st.strokeStyle === "dotted" ? "round" : undefined}
+        />
+      </svg>
+      <div className={`shape-text va-${st.verticalAlign ?? "middle"}`} style={{ left: `${bx * 100}%`, top: `${by * 100}%`, width: `${bw * 100}%`, height: `${bh * 100}%` }}>
+        <TextBody w={w} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} />
+      </div>
+    </>
+  );
 }
 
 /** The board's default font (board settings), if it has one. */

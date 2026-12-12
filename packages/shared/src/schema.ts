@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMITS, WIDGET_TYPES } from "./model.ts";
+import { CALLOUT_TAILS, SHAPE_KINDS } from "./shapes.ts";
 
 /** plugin ids: lower-case letters, digits and hyphens */
 export const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -22,7 +23,7 @@ const connectorEnd = z.object({ id: id.optional(), x: coord, y: coord });
 const propsByType = {
   sticky: z.object({}).passthrough(),
   text: z.object({}).passthrough(),
-  shape: z.object({ shape: z.enum(["rect", "ellipse", "diamond"]) }),
+  shape: z.object({ shape: z.enum(SHAPE_KINDS), tail: z.enum(CALLOUT_TAILS).optional() }),
   image: z.object({
     src: z.string().max(4096).refine((u) => /^(https?:\/\/|data:image\/(png|jpeg|gif|webp);base64,|\/assets\/)/i.test(u), "bad image src"),
     alt: z.string().max(500),

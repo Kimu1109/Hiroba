@@ -14,7 +14,9 @@
  */
 import * as Y from "yjs";
 import { embedFrameUrl } from "./embed.ts";
-import { autoFontSize, cleanStyle, FONT_KINDS, textCss, type FontKind } from "./style.ts";
+import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, textCss, type FontKind } from "./style.ts";
+import { CALLOUT_TAILS, SHAPE_KINDS, shapePath, shapeTextBox } from "./shapes.ts";
+import { connectorPoints } from "./connector-geometry.ts";
 import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
 import { orderFrames } from "./outline.ts";
 
@@ -106,14 +108,6 @@ interface Pt {
   y: number;
 }
 const center = (w: WidgetData): Pt => ({ x: w.x + w.w / 2, y: w.y + w.h / 2 });
-function exitPoint(w: WidgetData, toward: Pt): Pt {
-  const c = center(w);
-  const dx = toward.x - c.x;
-  const dy = toward.y - c.y;
-  if (dx === 0 && dy === 0) return c;
-  const k = Math.min(dx ? w.w / 2 / Math.abs(dx) : Infinity, dy ? w.h / 2 / Math.abs(dy) : Infinity, 1);
-  return { x: c.x + dx * k, y: c.y + dy * k };
-}
 function inkPath(p: number[]): string {
   if (p.length < 4) return p.length === 2 ? `M${p[0]} ${p[1]}l0.01 0` : "";
   let d = `M${p[0]} ${p[1]}`;
@@ -132,7 +126,7 @@ section{max-width:1200px;margin:16px auto 40px;padding:0 16px}section>h2{font-si
 .w{position:absolute;overflow:hidden}
 .sticky{padding:12px;box-shadow:0 1px 1px rgba(0,0,0,.08),0 6px 12px -6px rgba(0,0,0,.25);white-space:pre-wrap;word-break:break-word}
 .text{white-space:pre-wrap;word-break:break-word}.rich{white-space:normal}.rich h1,.rich h2,.rich h3{margin:.2em 0}.rich p{margin:.3em 0}.rich ul,.rich ol{margin:.3em 0;padding-left:1.4em}
-.shape{border:2px solid;display:flex;flex-direction:column;justify-content:center;text-align:center;padding:8px;white-space:pre-wrap}.sticky{display:flex;flex-direction:column}.va-top{justify-content:flex-start}.va-middle{justify-content:center}.va-bottom{justify-content:flex-end}.shape-ellipse{border-radius:50%}.shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none}
+.shape-svg{position:absolute;left:0;top:0;overflow:visible}.shape-text{position:absolute;display:flex;flex-direction:column;text-align:center;white-space:pre-wrap;overflow:hidden}.sticky{display:flex;flex-direction:column}.va-top{justify-content:flex-start}.va-middle{justify-content:center}.va-bottom{justify-content:flex-end}.shape-ellipse{border-radius:50%}.shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none}
 .img{width:100%;height:100%;object-fit:contain}
 a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;padding:0 12px;text-align:center}
 .inner-frame{border:1px dashed #94a3b8;border-radius:8px;background:rgba(0,0,0,.03)}.inner-frame>span{position:absolute;top:-1.6em;left:0;font-size:13px;color:#475569}
@@ -247,8 +241,14 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
         return r ? `<div class="w rich" style="${box};${tcss}">${richToHtml(r)}</div>` : `<div class="w text" style="${box};${tcss}">${esc(w.text)}</div>`;
       }
       case "shape": {
-        const shape = ["rect", "ellipse", "diamond"].includes(String(w.props.shape)) ? String(w.props.shape) : "rect";
-        return `<div class="w shape shape-${shape} va-${va}" style="${box};background:${color(st.fill, "#bfdbfe")};border-color:${color(st.stroke, "#334155")};${tcss}"><span>${esc(w.text)}</span></div>`;
+        // the same outline and text box as the editor (shapes.ts)
+        const kind = (SHAPE_KINDS as readonly string[]).includes(String(w.props.shape)) ? String(w.props.shape) : "rect";
+        const tail = (CALLOUT_TAILS as readonly string[]).includes(String(w.props.tail)) ? String(w.props.tail) : undefined;
+        const sw = st.strokeWidth ?? 2;
+        const dash = DASH[st.strokeStyle ?? "solid"];
+        const [bx, by, bw, bh] = shapeTextBox(kind, tail);
+        const svg = `<svg class="shape-svg" width="${px(w.w)}" height="${px(w.h)}" viewBox="0 0 ${w.w} ${w.h}"><path d="${shapePath(kind, w.w, w.h, tail)}" fill="${fillWithOpacity(st.fill ?? "#bfdbfe", st.fillOpacity)}" stroke="${sw > 0 ? (st.stroke ?? "#334155") : "none"}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash.split(" ").map((n) => Number(n) * Math.max(1, sw / 2)).join(" ")}"` : ""} stroke-linejoin="round"/></svg>`;
+        return `<div class="w shape" style="${box};overflow:visible">${svg}<div class="shape-text va-${va}" style="left:${bx * 100}%;top:${by * 100}%;width:${bw * 100}%;height:${bh * 100}%;${tcss}"><span>${esc(w.text)}</span></div></div>`;
       }
       case "image": {
         const src = String(w.props.src ?? "");
@@ -300,10 +300,8 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
       const from = c.props.from as ConnectorEnd;
       const to = c.props.to as ConnectorEnd;
       if (!(from?.id && ids.has(from.id)) && !(to?.id && ids.has(to.id))) continue;
-      const fw = from.id ? all.get(from.id) : undefined;
-      const tw = to.id ? all.get(to.id) : undefined;
-      const a = fw ? exitPoint(fw, tw ? center(tw) : to) : from;
-      const b = tw ? exitPoint(tw, fw ? center(fw) : from) : to;
+      // the same ends as in the editor (connector-geometry.ts)
+      const [a, b] = connectorPoints(c, all);
       const arrow = String(c.props.arrow);
       lines.push(
         `<line x1="${a.x - ox}" y1="${a.y - oy}" x2="${b.x - ox}" y2="${b.y - oy}" stroke="${color(c.props.color, "#334155")}" stroke-width="${num(c.props.width, 2, 0.5, 40)}"${arrow !== "none" ? ' marker-end="url(#ah)"' : ""}${arrow === "both" ? ' marker-start="url(#ah)"' : ""}/>`,

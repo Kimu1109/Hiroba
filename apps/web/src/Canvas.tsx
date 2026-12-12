@@ -19,9 +19,9 @@ import type { BoardStore, Rect } from "./store.ts";
 import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
 import { StoreContext } from "./richtext.tsx";
 import { ConnectorLayer } from "./connectors.tsx";
-import { connectorBox, connectorPoints, endsBetween, type Pt } from "./connector-geometry.ts";
+import { connectorBox, connectorPoints, endsBetween, type Pt } from "@hiroba/shared";
 import type { ConnectorEnd } from "@hiroba/shared";
-import { isHttpUrl } from "@hiroba/shared";
+import { insideShape, isHttpUrl } from "@hiroba/shared";
 import { brokenLink, openBoardLink } from "./board-links.ts";
 import { copyFormat, pasteFormat } from "./format-painter.ts";
 
@@ -429,7 +429,18 @@ export function BoardCanvas(p: Props) {
 
   /** The topmost widget at a world point (frames last: they sit behind everything). */
   const topWidgetAt = (x: number, y: number) => {
-    const hits = store.query({ x, y, w: 1, h: 1 }).filter((w) => w.type !== "connector" && x >= w.x && y >= w.y && x <= w.x + w.w && y <= w.y + w.h);
+    const hits = store
+      .query({ x, y, w: 1, h: 1 })
+      .filter(
+        (w) =>
+          w.type !== "connector" &&
+          x >= w.x &&
+          y >= w.y &&
+          x <= w.x + w.w &&
+          y <= w.y + w.h &&
+          // a shape is hit inside its outline only, as it is drawn
+          (w.type !== "shape" || insideShape(String(w.props.shape ?? "rect"), w.w, w.h, x - w.x, y - w.y, w.props.tail as string | undefined)),
+      );
     return hits.filter((w) => w.type !== "frame").at(-1) ?? hits.at(-1);
   };
 

@@ -20,7 +20,7 @@ import {
   type Visibility,
   type WidgetData,
 } from "@hiroba/shared";
-import { attachedIds, connectorBox, connectorPoints } from "./connector-geometry.ts";
+import { attachedIds, connectorBox, connectorPoints } from "@hiroba/shared";
 
 export interface Rect {
   x: number;

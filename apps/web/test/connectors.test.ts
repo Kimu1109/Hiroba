@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { BoardStore } from "../src/store.ts";
-import { connectorPoints } from "../src/connector-geometry.ts";
+import { connectorPoints } from "@hiroba/shared";
 
 const store = () => new BoardStore(new Y.Doc(), "u1");
 const sticky = (s: BoardStore, x: number, y: number) => s.create({ type: "sticky", x, y, w: 100, h: 100 });
