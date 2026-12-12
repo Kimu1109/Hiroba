@@ -31,8 +31,20 @@ export function basePathOf(publicUrl: string): string {
  * point them at the base; and tell the app its base (a <meta>, since the CSP
  * allows no inline script).
  */
-export function appHtml(html: string, base: string, fonts: "bundled" | "system" = "bundled"): string {
-  return html
-    .replace(/(src|href)="\.\/static\//g, `$1="${base}/static/`)
-    .replace("<head>", `<head>\n    <meta name="hiroba-base" content="${base}">${fonts === "system" ? `\n    <meta name="hiroba-fonts" content="system">` : ""}`);
+export function appHtml(
+  html: string,
+  base: string,
+  fonts: "bundled" | "system" = "bundled",
+  brand: { siteName: string; favicon: string | null } = { siteName: "", favicon: null },
+): string {
+  const head = [
+    `<meta name="hiroba-base" content="${base}">`,
+    fonts === "system" ? `<meta name="hiroba-fonts" content="system">` : "",
+    // the site's favicon (D62): an uploaded image, served like any other
+    brand.favicon && /^\/assets\/[0-9a-f]{64}$/.test(brand.favicon) ? `<link rel="icon" href="${base}${brand.favicon}/256">` : "",
+  ].filter(Boolean);
+  let out = html.replace(/(src|href)="\.\/static\//g, `$1="${base}/static/`).replace("<head>", `<head>\n    ${head.join("\n    ")}`);
+  // the site's name as the default page title (public pages put the board's title in its place)
+  if (brand.siteName) out = out.replace("<title>Hiroba</title>", `<title>${brand.siteName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</title>`);
+  return out;
 }

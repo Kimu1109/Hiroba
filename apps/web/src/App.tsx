@@ -9,10 +9,12 @@ import { PublicPage } from "./pages/Public.tsx";
 import { PresenterPage } from "./pages/Presenter.tsx";
 import { AdminPage } from "./pages/Admin.tsx";
 import { ResetPage } from "./pages/Reset.tsx";
+import { Brand, BrandingEffects } from "./components/Brand.tsx";
 
 export function App() {
   return (
     <AuthProvider>
+      <BrandingEffects />
       <Routes />
     </AuthProvider>
   );
@@ -51,7 +53,7 @@ function Routes() {
   return (
     <main className="auth-page">
       <div className="card auth-card">
-        <h1 className="brand-lg">Hiroba</h1>
+        <h1 className="brand-lg"><Brand large /></h1>
         <p>ページが見つかりません。</p>
       </div>
     </main>

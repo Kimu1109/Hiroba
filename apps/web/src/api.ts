@@ -24,6 +24,16 @@ export interface User {
   isAdmin: boolean;
 }
 
+/** Site branding (M8, D62) */
+export interface Branding {
+  siteName: string;
+  logo: string | null;
+  favicon: string | null;
+  accent: string | null;
+  header: { text: string; links: { label: string; url: string }[] };
+  footer: { text: string; links: { label: string; url: string }[] };
+}
+
 export interface ServerConfig {
   allowSignup: boolean;
   needsSetup: boolean;
@@ -35,6 +45,7 @@ export interface ServerConfig {
   maxUploadMb: number;
   /** public board shown at "/" (D13) */
   topBoardSlug: string | null;
+  branding?: Branding;
 }
 
 export interface Board {
@@ -320,6 +331,15 @@ export interface Overview {
   connections: number;
   memoryMB: number;
 }
+
+export const brandingApi = {
+  save: (b: Partial<Branding>) => call<{ branding: Branding }>("PUT", "/api/admin/branding", b),
+  upload: (file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ src: string }>("POST", "/api/admin/branding/image", f);
+  },
+};
 
 export const adminApi = {
   overview: () => call<Overview>("GET", "/api/admin/overview"),

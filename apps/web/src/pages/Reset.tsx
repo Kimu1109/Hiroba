@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { accountApi, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
+import { Brand } from "../components/Brand.tsx";
 
 /** /reset/<token>: set a password (reset, or a new account made by an admin). */
 export function ResetPage({ token }: { token: string }) {
@@ -35,7 +36,7 @@ export function ResetPage({ token }: { token: string }) {
           }
         }}
       >
-        <h1 className="brand-lg">Hiroba</h1>
+        <h1 className="brand-lg"><Brand large /></h1>
         {invalid ? (
           <>
             <p>このリンクは無効か、期限が切れています。管理者に新しいリンクをもらってください。</p>

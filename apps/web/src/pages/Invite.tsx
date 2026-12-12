@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
+import { Brand } from "../components/Brand.tsx";
 
 export function InvitePage({ token }: { token: string }) {
   const { user } = useAuth();
@@ -28,7 +29,7 @@ export function InvitePage({ token }: { token: string }) {
   return (
     <main className="auth-page">
       <div className="card auth-card">
-        <h1 className="brand-lg">Hiroba</h1>
+        <h1 className="brand-lg"><Brand large /></h1>
         {error ? (
           <>
             <p className="error">{error}</p>

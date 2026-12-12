@@ -43,6 +43,7 @@ import { notificationRoutes } from "./routes/notifications.ts";
 import { noteRoutes } from "./routes/notes.ts";
 import { linkRoutes } from "./routes/links.ts";
 import { templateCatalogRoutes } from "./routes/template-catalog.ts";
+import { brandingOf, brandingRoutes } from "./routes/branding.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
@@ -165,6 +166,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   notificationRoutes(app, db);
   noteRoutes(app, db, sync);
   linkRoutes(app, db, sync, secrets);
+  brandingRoutes(app, db, config);
   oidcRoutes(app, db, auth, config);
 
   // ---- web app ----
@@ -174,7 +176,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     reply
       .header("Content-Type", "text/html; charset=utf-8")
       .header("Cache-Control", "no-cache")
-      .send(appHtml(await readFile(join(dist, "index.html"), "utf8"), config.basePath, config.fonts));
+      .send(appHtml(await readFile(join(dist, "index.html"), "utf8"), config.basePath, config.fonts, await brandingOf(db)));
   if (dist) {
     // wildcard: look files up per request, so a rebuild while running is served correctly
     await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: true, index: false });

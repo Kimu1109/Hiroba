@@ -69,6 +69,7 @@ import { BoardLinkDialog } from "./components/BoardLinkDialog.tsx";
 import { StyleEditor } from "./components/StyleEditor.tsx";
 import { ShapeEditor } from "./components/ShapeEditor.tsx";
 import { ConnectorEditor } from "./components/ConnectorEditor.tsx";
+import { Brand, SiteBar } from "./components/Brand.tsx";
 
 const q = new URLSearchParams(location.search);
 const LOD_ZOOM = Number(q.get("lodz") ?? 0.45);
@@ -530,7 +531,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
 
       <header className="topbar">
         <a className="brand" {...linkProps(publicMode ? "/" : user ? "/boards" : "/")} title={publicMode ? "トップ" : "ボード一覧"}>
-          Hiroba
+          <Brand />
         </a>
         <BoardTitle board={board} editable={canEdit && !bench} onChange={onBoardChange} />
         {!publicMode && <span className={`status status-${status}`}>{statusLabel(status)}</span>}
@@ -644,6 +645,9 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         )}
         {user && <UserMenu />}
       </header>
+      {/* the site's header and footer on public pages (D62) */}
+      {publicMode && present === null && <SiteBar which="header" />}
+      {publicMode && present === null && <SiteBar which="footer" />}
 
       {canEdit && !viewMode && !reflow && (
         <nav className="toolbar" aria-label="ツール">
@@ -923,6 +927,9 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           look={{
             defaultFont: store.meta.defaultFont,
             setDefaultFont: (f) => store.setMeta("defaultFont", f ?? null),
+            images: [...new Set([...store.widgets.values()].filter((w) => w.type === "image" && /^\/assets\/[0-9a-f]{64}$/.test(String(w.props.src))).map((w) => String(w.props.src)))].slice(0, 24),
+            ogImage: typeof store.doc.getMap("meta").get("ogImage") === "string" ? (store.doc.getMap("meta").get("ogImage") as string) : undefined,
+            setOgImage: (src) => store.setMeta("ogImage", src ?? null),
           }}
         />
       )}

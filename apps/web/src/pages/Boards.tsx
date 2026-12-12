@@ -6,6 +6,7 @@ import { UserMenu } from "../components/UserMenu.tsx";
 import { NewBoardDialog } from "../components/NewBoardDialog.tsx";
 import { Ico } from "../icons.tsx";
 import { IconPlus, IconUpload } from "@tabler/icons-react";
+import { Brand } from "../components/Brand.tsx";
 
 const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者", guest: "ゲスト" } as const;
 const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
@@ -41,7 +42,7 @@ export function BoardsPage() {
   return (
     <main className="page">
       <header className="page-header">
-        <strong className="brand">Hiroba</strong>
+        <strong className="brand"><Brand /></strong>
         <span className="spacer" />
         {user && <UserMenu />}
       </header>

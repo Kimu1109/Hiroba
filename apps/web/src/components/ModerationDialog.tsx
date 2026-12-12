@@ -24,7 +24,14 @@ export function ModerationDialog({
   onJump(widgetId: string): void;
   onDone(msg: string): void;
   /** the board's look (M8): its default font; only the owner changes it */
-  look?: { defaultFont?: FontKind; setDefaultFont(f: FontKind | undefined): void };
+  look?: {
+    defaultFont?: FontKind;
+    setDefaultFont(f: FontKind | undefined): void;
+    /** the board's uploaded images, and the one its public page shows in link previews (M8) */
+    images: string[];
+    ogImage?: string;
+    setOgImage(src: string | undefined): void;
+  };
 }) {
   const [tab, setTab] = useState<"activity" | "reports" | "bans" | "data" | "look">("activity");
   const [actors, setActors] = useState<Actor[] | null>(null);
@@ -221,6 +228,18 @@ export function ModerationDialog({
               </select>
             </label>
             <p className="small muted">フォントを選んでいない部品の文字がこのフォントになります。部品ごとの設定が優先されます。</p>
+            <h3>公開ページのプレビュー画像</h3>
+            <p className="small muted">SNS やチャットでリンクを貼ったときに出る画像です。選ばないときはボードの最初の画像になります。</p>
+            <div className="og-picks" role="group" aria-label="プレビュー画像">
+              <button className={!look.ogImage ? "on" : ""} onClick={() => look.setOgImage(undefined)}>
+                自動
+              </button>
+              {look.images.map((src) => (
+                <button key={src} className={look.ogImage === src ? "on" : ""} onClick={() => look.setOgImage(src)} aria-label="この画像にする">
+                  <img src={appUrl(`${src}/256`)} alt="" />
+                </button>
+              ))}
+            </div>
           </section>
         )}
         {tab === "data" && (

@@ -1,3 +1,4 @@
+import { brandingOf } from "./branding.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { Auth, AuthError, RateLimiter, SESSION_COOKIE, SESSION_DAYS } from "../auth.ts";
@@ -46,6 +47,8 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
         maxUploadMb: config.maxUploadMb,
         // the public board shown at "/" (D13), if the admin set one
         topBoardSlug: await topBoardSlug(),
+        // the site's name, logo, accent colour, favicon, public header / footer (D62)
+        branding: await brandingOf(db),
       },
     };
   });

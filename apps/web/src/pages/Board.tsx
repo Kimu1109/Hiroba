@@ -5,6 +5,7 @@ import { BoardView } from "../BoardView.tsx";
 import { useGuest } from "../guest.ts";
 import { linkProps } from "../router.ts";
 import { appPath } from "../base.ts";
+import { Brand } from "../components/Brand.tsx";
 
 export function BoardPage({ id }: { id: string }) {
   const { user } = useAuth();
@@ -40,7 +41,7 @@ export function BoardPage({ id }: { id: string }) {
     return (
       <main className="auth-page">
         <div className="card auth-card">
-          <h1 className="brand-lg">Hiroba</h1>
+          <h1 className="brand-lg"><Brand large /></h1>
           <p>{error.status === 404 ? "このボードは見つからないか、アクセス権がありません。" : error.message}</p>
           {!user ? (
             <a className="button primary" {...linkProps(`/login?next=${encodeURIComponent(appPath())}`)}>ログイン</a>

@@ -4,6 +4,7 @@ import { useAuth } from "../auth.tsx";
 import { BoardView } from "../BoardView.tsx";
 import { useGuest } from "../guest.ts";
 import { linkProps } from "../router.ts";
+import { Brand } from "../components/Brand.tsx";
 
 /** A public page: /s/<slug>, or the instance's top page at "/". */
 export function PublicPage({ slug }: { slug: string }) {
@@ -33,7 +34,7 @@ export function PublicPage({ slug }: { slug: string }) {
     return (
       <main className="auth-page">
         <div className="card auth-card">
-          <h1 className="brand-lg">Hiroba</h1>
+          <h1 className="brand-lg"><Brand large /></h1>
           <p>{error.status === 404 ? "このページは見つからないか、公開されていません。" : error.message}</p>
           <a {...linkProps(user ? "/boards" : "/login")}>{user ? "ボード一覧へ" : "ログイン"}</a>
         </div>

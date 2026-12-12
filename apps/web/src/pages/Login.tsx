@@ -5,6 +5,7 @@ import { linkProps, navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
 import { IconKey } from "@tabler/icons-react";
 import { appUrl } from "../base.ts";
+import { Brand } from "../components/Brand.tsx";
 
 const SSO_ERRORS: Record<string, string> = {
   cancelled: "ログインが取り消されました",
@@ -57,7 +58,7 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
   return (
     <main className="auth-page">
       <form className="card auth-card" onSubmit={submit}>
-        <h1 className="brand-lg">Hiroba</h1>
+        <h1 className="brand-lg"><Brand large /></h1>
         {setup ? (
           <p className="muted">ようこそ。最初に管理者アカウントを作成してください。</p>
         ) : (

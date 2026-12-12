@@ -1,12 +1,15 @@
 /** /admin: instance administration (admins only). */
 import { useCallback, useEffect, useState } from "react";
 import { IconCopy, IconDownload, IconUpload, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
-import { adminApi, errorMessage, moderationApi, pluginsApi, templateDistApi, templatesApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
+import { adminApi, brandingApi, errorMessage, type Branding, moderationApi, pluginsApi, templateDistApi, templatesApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps } from "../router.ts";
+import { appUrl } from "../base.ts";
+import { PALETTE } from "@hiroba/shared";
 import { UserMenu } from "../components/UserMenu.tsx";
 import { Ico, TOOL_ICONS } from "../icons.tsx";
 import { loadPlugins } from "../components/PluginWidget.tsx";
+import { Brand } from "../components/Brand.tsx";
 
 type Tab = "overview" | "users" | "boards" | "reports" | "plugins" | "templates" | "settings";
 const TABS: [Tab, string][] = [
@@ -38,7 +41,7 @@ export function AdminPage() {
     <main className="page">
       <header className="page-header">
         <a className="brand" {...linkProps("/boards")}>
-          Hiroba
+          <Brand />
         </a>
         <strong>管理画面</strong>
         <span className="spacer" />
@@ -279,6 +282,109 @@ function ReportsTab({ onError }: { onError(e: string): void }) {
   );
 }
 
+/** Site branding (M8, D62): name, logo, favicon, accent colour, public header and footer. */
+function BrandingEditor({ onError }: { onError(e: string): void }) {
+  const { refresh, config } = useAuth();
+  const current = config?.branding;
+  const [b, setB] = useState<Branding | null>(current ?? null);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (current && !b) setB(current);
+  }, [current, b]);
+  if (!b) return null;
+  const save = async (patch: Partial<Branding>) => {
+    onError("");
+    setSaved(false);
+    try {
+      const r = await brandingApi.save(patch);
+      // take back only what was saved: other fields may be in the middle of being edited
+      setB((prev) => ({ ...(prev ?? r.branding), ...Object.fromEntries(Object.keys(patch).map((k) => [k, r.branding[k as keyof Branding]])) }) as Branding);
+      await refresh();
+      setSaved(true);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  };
+  const image = (key: "logo" | "favicon", label: string) => (
+    <div className="row">
+      <span className="brand-field">{label}</span>
+      {b[key] && <img src={appUrl(`${b[key]}/256`)} alt="" className="brand-preview" />}
+      <label className="button">
+        画像を選ぶ
+        <input
+          type="file"
+          accept="image/*"
+          hidden
+          aria-label={label}
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (!f) return;
+            try {
+              const { src } = await brandingApi.upload(f);
+              await save({ [key]: src });
+            } catch (err) {
+              onError(errorMessage(err));
+            }
+          }}
+        />
+      </label>
+      {b[key] && <button onClick={() => save({ [key]: null })}>外す</button>}
+    </div>
+  );
+  const barEditor = (key: "header" | "footer", label: string) => {
+    const bar = b[key];
+    const set = (next: Branding["header"]) => setB({ ...b, [key]: next });
+    return (
+      <fieldset className="brand-bar">
+        <legend>{label}</legend>
+        <input value={bar.text} maxLength={200} placeholder="短い文 (任意)" aria-label={`${label}の文`} onChange={(e) => set({ ...bar, text: e.target.value })} />
+        {bar.links.map((l, i) => (
+          <div key={i} className="row">
+            <input value={l.label} maxLength={40} placeholder="リンクの名前" aria-label={`${label}のリンク ${i + 1} の名前`} onChange={(e) => set({ ...bar, links: bar.links.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
+            <input value={l.url} maxLength={500} placeholder="https://… または /s/…" aria-label={`${label}のリンク ${i + 1} の URL`} onChange={(e) => set({ ...bar, links: bar.links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} />
+            <button onClick={() => set({ ...bar, links: bar.links.filter((_, j) => j !== i) })} aria-label="このリンクを消す">
+              ×
+            </button>
+          </div>
+        ))}
+        <div className="row">
+          {bar.links.length < 5 && <button onClick={() => set({ ...bar, links: [...bar.links, { label: "", url: "" }] })}>リンクを足す</button>}
+          <button className="primary" onClick={() => save({ [key]: { text: bar.text, links: bar.links.filter((l) => l.label && l.url) } })}>
+            {label}を保存
+          </button>
+        </div>
+      </fieldset>
+    );
+  };
+  return (
+    <section className="branding-editor">
+      <h3>サイトのブランド</h3>
+      <p className="small muted">サイト名とロゴは画面の左上・ログイン画面・公開ページに、アクセント色はボタンやリンクに、favicon はブラウザのタブに出ます。</p>
+      <div className="row">
+        <span className="brand-field">サイト名</span>
+        <input value={b.siteName} maxLength={40} placeholder="Hiroba" aria-label="サイト名" onChange={(e) => setB({ ...b, siteName: e.target.value })} onBlur={() => b.siteName !== current?.siteName && save({ siteName: b.siteName })} />
+      </div>
+      {image("logo", "ロゴ")}
+      {image("favicon", "favicon")}
+      <div className="row swatches" role="group" aria-label="アクセント色">
+        <span className="brand-field">アクセント色</span>
+        <button className={`none${b.accent === null ? " on" : ""}`} aria-label="アクセント色: 標準" title="標準 (青)" onClick={() => save({ accent: null })} />
+        {PALETTE.map((c) => (
+          <button key={c.id} className={b.accent === c.id ? "on" : ""} style={{ background: c.strong }} aria-label={`アクセント色: ${c.name}`} title={c.name} onClick={() => save({ accent: c.id })} />
+        ))}
+      </div>
+      {barEditor("header", "公開ページのヘッダー")}
+      {barEditor("footer", "公開ページのフッター")}
+      {saved && (
+        <p className="small ok-text" role="status">
+          保存しました
+        </p>
+      )}
+    </section>
+  );
+}
+
 function SettingsTab({ onError }: { onError(e: string): void }) {
   const [s, setS] = useState<{ topBoardId: string | null; allowSignup: boolean; allowSignupFromEnv: boolean } | null>(null);
   const { refresh } = useAuth();
@@ -288,6 +394,7 @@ function SettingsTab({ onError }: { onError(e: string): void }) {
   if (!s) return <p className="muted">読み込み中…</p>;
   return (
     <div className="settings-list">
+      <BrandingEditor onError={onError} />
       <label className="row">
         <input
           type="checkbox"
