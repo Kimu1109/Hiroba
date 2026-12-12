@@ -28,6 +28,8 @@ export interface WidgetViewProps {
 export const WidgetView = memo(function WidgetView({ w, selected, editing, onTextChange, onEditEnd, imageScale, assetsUrl }: WidgetViewProps) {
   const style: React.CSSProperties = {
     transform: `translate(${w.x}px, ${w.y}px)${w.rotation ? ` rotate(${w.rotation}deg)` : ""}`,
+    // rotate about the centre, as the static export and the arrows assume
+    ...(w.rotation ? { transformOrigin: "50% 50%" } : {}),
     width: w.w,
     height: w.h,
   };

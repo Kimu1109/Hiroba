@@ -161,6 +161,60 @@ ok("links to boards someone cannot open tell them nothing about the board");
   ok("a shared template exports as a file, and an admin adds a template file (catalog errors are shown)");
 }
 
+// ---- arrows: what is drawn is what is hit, selected and dragged ----
+{
+  const { board: ab } = await owner.api("POST", "/api/boards", { title: "矢印" });
+  await O.goto(`${URL}/b/${ab.id}`);
+  await O.waitForSelector(".status-synced");
+  const sticky = async (x, y) => {
+    await O.keyboard.press("n");
+    await O.mouse.click(x, y);
+    await O.keyboard.press("Escape");
+    await O.keyboard.press("Escape");
+  };
+  await sticky(400, 300);
+  await sticky(900, 600);
+  await sticky(400, 700);
+  await O.keyboard.press("l");
+  await O.mouse.move(400, 300);
+  await O.mouse.down();
+  await O.mouse.move(900, 600, { steps: 8 });
+  if ((await O.locator(".attach-target").count()) !== 1) throw new Error("the widget the arrow would attach to is not shown");
+  const preview = await O.evaluate(() => document.querySelector(".ink-preview path").getAttribute("d"));
+  await O.mouse.up();
+  const line = () => O.evaluate(() => document.querySelector(".connector path:nth-child(2)").getAttribute("d"));
+  if (preview !== (await line())) throw new Error(`preview ${preview} differs from the arrow ${await line()}`);
+  // the clickable band around the line is the same width on screen at any zoom
+  const band = async () => {
+    const L = await O.evaluate(() => document.querySelector(".connector path:nth-child(2)").getBoundingClientRect().toJSON());
+    const len = Math.hypot(L.width, L.height);
+    const at = (d) => O.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.classList.contains("connector-hit"), { x: L.x + L.width / 2 - (L.height / len) * d, y: L.y + L.height / 2 + (L.width / len) * d });
+    return [await at(5), await at(12)];
+  };
+  const b1 = await band();
+  for (let i = 0; i < 4; i++) await O.keyboard.press("+");
+  await O.waitForTimeout(500);
+  const b2 = await band();
+  await O.keyboard.press("0");
+  await O.waitForTimeout(500);
+  if (JSON.stringify(b1) !== "[true,false]" || JSON.stringify(b2) !== "[true,false]") throw new Error(`hit band changes with zoom: ${b1} / ${b2}`);
+  // drag the arrow's end from one sticky to another
+  await O.keyboard.press("Escape");
+  const L = await O.evaluate(() => document.querySelector(".connector path:nth-child(2)").getBoundingClientRect().toJSON());
+  await O.mouse.click(L.x + L.width / 2, L.y + L.height / 2);
+  if ((await O.locator(".handle:not(.conn-end)").count()) !== 0) throw new Error("an arrow should have no resize handle");
+  const h = await O.locator('.conn-end[data-conn-end="to"]').boundingBox();
+  const third = await O.locator(".w").nth(2).boundingBox();
+  await O.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await O.mouse.down();
+  await O.mouse.move(third.x + third.width / 2, third.y + third.height / 2, { steps: 6 });
+  await O.mouse.up();
+  const ends = (await line()).match(/-?[\d.]+/g).map(Number);
+  if (Math.abs(ends[3] - third.y) > 2) throw new Error(`the arrow did not move to the third sticky: ${await line()}`);
+  await shot(O, "m7-5-arrow");
+  ok("arrows: the preview is the arrow made, the click area is the same at any zoom, and an end can be dragged to another widget");
+}
+
 if (errors.length) {
   console.error("page errors:\n" + errors.join("\n"));
   process.exitCode = 1;

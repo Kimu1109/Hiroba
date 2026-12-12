@@ -631,3 +631,8 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .board-link-list li button.on { color: inherit; border-color: transparent; }
 .board-link-target label.row { justify-content: flex-start; gap: 6px; flex-wrap: nowrap; }
 .board-link-target label.row input[type="radio"] { width: auto; min-height: 0; margin: 0; flex: none; }
+
+/* arrows: the hit area is the same width on screen at every zoom; ends can be dragged */
+.connector-hit { stroke-width: calc(14px * var(--iz)); }
+.handle.conn-end { border-radius: 50%; cursor: crosshair; }
+.attach-target { position: absolute; left: 0; top: 0; transform-origin: 0 0; outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; pointer-events: none; background: rgba(37,99,235,.06); }

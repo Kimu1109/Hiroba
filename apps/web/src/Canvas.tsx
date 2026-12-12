@@ -18,7 +18,8 @@ import { Camera, cameraHash, parseHash } from "./camera.ts";
 import type { BoardStore, Rect } from "./store.ts";
 import { inkPath, lodColor, WidgetView } from "./widgets.tsx";
 import { StoreContext } from "./richtext.tsx";
-import { ConnectorLayer, connectorBox, connectorPoints, type Pt } from "./connectors.tsx";
+import { ConnectorLayer } from "./connectors.tsx";
+import { connectorBox, connectorPoints, endsBetween, type Pt } from "./connector-geometry.ts";
 import type { ConnectorEnd } from "@hiroba/shared";
 import { isHttpUrl } from "@hiroba/shared";
 import { brokenLink, openBoardLink } from "./board-links.ts";
@@ -58,10 +59,22 @@ interface Props {
 type Gesture =
   | { kind: "pan"; lx: number; ly: number }
   | { kind: "pinch"; cx: number; cy: number; dist: number }
-  | { kind: "drag"; sx: number; sy: number; origin: Map<string, { x: number; y: number }>; moved: boolean; widgetId: string; ctrl: boolean }
+  | {
+      kind: "drag";
+      sx: number;
+      sy: number;
+      origin: Map<string, { x: number; y: number }>;
+      /** selected connectors: where their free (unattached) ends started */
+      ends: Map<string, { from: ConnectorEnd; to: ConnectorEnd }>;
+      moved: boolean;
+      widgetId: string;
+      ctrl: boolean;
+    }
   | { kind: "marquee"; sx: number; sy: number; add: boolean }
   | { kind: "ink"; pts: number[] }
   | { kind: "connect"; from: ConnectorEnd; start: Pt }
+  /** dragging one end of a selected connector to another widget or point */
+  | { kind: "reconnect"; id: string; end: "from" | "to" }
   | { kind: "resize"; id: string; sx: number; sy: number; ow: number; oh: number };
 
 const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
@@ -90,6 +103,8 @@ export function BoardCanvas(p: Props) {
   const [visible, setVisible] = useState<WidgetData[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
+  /** while drawing or re-attaching an arrow: the widget it would attach to */
+  const [hover, setHover] = useState<string | null>(null);
   const [cursors, setCursors] = useState<{ id: number; x: number; y: number; name: string; color: string }[]>([]);
   const [, forceRender] = useState(0);
   // power-of-two zoom bucket: lets images pick a resolution without re-rendering every frame
@@ -103,7 +118,7 @@ export function BoardCanvas(p: Props) {
     renderedZoom: 0,
     mode: "dom" as "dom" | "canvas",
     raf: 0,
-    pendingMove: null as [string, { x: number; y: number }][] | null,
+    pendingMove: null as [string, Partial<WidgetData>][] | null,
     lastTap: { id: "", t: 0 },
     space: false,
     movingTimer: 0,
@@ -457,6 +472,11 @@ export function BoardCanvas(p: Props) {
     }
     const target = e.target as HTMLElement;
     const wid = target.closest<HTMLElement>("[data-wid]")?.dataset.wid;
+    const endHandle = target.closest<HTMLElement>("[data-conn-end]");
+    if (endHandle && canEdit && !viewMode) {
+      s.gesture = { kind: "reconnect", id: endHandle.dataset.connId!, end: endHandle.dataset.connEnd as "from" | "to" };
+      return;
+    }
     const handle = target.closest<HTMLElement>("[data-handle]");
     if (handle && canEdit) {
       const w = store.widgets.get(handle.dataset.handle!);
@@ -486,12 +506,20 @@ export function BoardCanvas(p: Props) {
       }
       if (!viewMode) p.setSelection(sel);
       const origin = new Map<string, { x: number; y: number }>();
+      const ends = new Map<string, { from: ConnectorEnd; to: ConnectorEnd }>();
       if (canEdit && !viewMode)
         for (const id of sel) {
           const w = store.widgets.get(id);
-          if (w && !w.locked && w.type !== "connector") origin.set(id, { x: w.x, y: w.y });
+          if (!w || w.locked) continue;
+          if (w.type !== "connector") origin.set(id, { x: w.x, y: w.y });
+          else {
+            const from = w.props.from as ConnectorEnd;
+            const to = w.props.to as ConnectorEnd;
+            // an end attached to a widget follows that widget; a free end moves with the drag
+            if (!from.id || !to.id) ends.set(id, { from, to });
+          }
         }
-      s.gesture = { kind: "drag", sx: pt.x, sy: pt.y, origin, moved: false, widgetId: wid, ctrl: e.ctrlKey || e.metaKey };
+      s.gesture = { kind: "drag", sx: pt.x, sy: pt.y, origin, ends, moved: false, widgetId: wid, ctrl: e.ctrlKey || e.metaKey };
       return;
     }
     // empty space
@@ -535,8 +563,12 @@ export function BoardCanvas(p: Props) {
         const dy = (pt.y - g.sy) / camera.zoom;
         if (!g.moved && Math.hypot(pt.x - g.sx, pt.y - g.sy) < 4) return;
         g.moved = true;
-        if (g.origin.size === 0) return;
-        s.pendingMove = [...g.origin].map(([id, o]) => [id, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }]);
+        if (g.origin.size === 0 && g.ends.size === 0) return;
+        const shift = (e: ConnectorEnd): ConnectorEnd => (e.id ? e : { x: Math.round(e.x + dx), y: Math.round(e.y + dy) });
+        s.pendingMove = [
+          ...[...g.origin].map(([id, o]): [string, Partial<WidgetData>] => [id, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }]),
+          ...[...g.ends].map(([id, e]): [string, Partial<WidgetData>] => [id, { props: { ...store.widgets.get(id)!.props, from: shift(e.from), to: shift(e.to) } }]),
+        ];
         requestAnimationFrame(flushMove); // at most one Yjs transaction per frame
         break;
       }
@@ -553,8 +585,27 @@ export function BoardCanvas(p: Props) {
         break;
       }
       case "connect": {
+        // preview the very arrow that letting go here makes (same ends, same target)
         const w = camera.toWorld(pt.x, pt.y);
-        connectRef.current?.setAttribute("d", `M${g.start.x} ${g.start.y} L${w.x} ${w.y}`);
+        const hit = topWidgetAt(w.x, w.y);
+        const fw = g.from.id ? store.widgets.get(g.from.id) : undefined;
+        const tw = hit && hit.id !== g.from.id ? hit : undefined;
+        const [a, b] = endsBetween(fw, g.from, tw, w);
+        connectRef.current?.setAttribute("d", `M${a.x} ${a.y} L${b.x} ${b.y}`);
+        setHover(tw?.id ?? null);
+        break;
+      }
+      case "reconnect": {
+        const c = store.widgets.get(g.id);
+        if (!c) break;
+        const w = camera.toWorld(pt.x, pt.y);
+        const hit = topWidgetAt(w.x, w.y);
+        const other = c.props[g.end === "from" ? "to" : "from"] as ConnectorEnd;
+        const ow = other.id ? store.widgets.get(other.id) : undefined;
+        const tw = hit && hit.id !== other.id ? hit : undefined;
+        const [a, b] = g.end === "to" ? endsBetween(ow, other, tw, w) : endsBetween(tw, w, ow, other);
+        connectRef.current?.setAttribute("d", `M${a.x} ${a.y} L${b.x} ${b.y}`);
+        setHover(tw?.id ?? null);
         break;
       }
       case "resize": {
@@ -606,22 +657,35 @@ export function BoardCanvas(p: Props) {
         const sel = new Set(g.add ? pr.current.selection : []);
         for (const w of store.query({ x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y })) {
           const inside = w.x >= a.x && w.y >= a.y && w.x + w.w <= b.x && w.y + w.h <= b.y;
-          if (w.type === "connector") continue; // its box is only a hint
-          if (w.type !== "frame" || inside) sel.add(w.id);
+          if ((w.type !== "frame" && w.type !== "connector") || inside) sel.add(w.id);
         }
         p.setSelection(sel);
         break;
       }
+      case "reconnect": {
+        connectRef.current?.setAttribute("d", "");
+        setHover(null);
+        const c = store.widgets.get(g.id);
+        if (!c) break;
+        const w = camera.toWorld(pt.x, pt.y);
+        const hit = topWidgetAt(w.x, w.y);
+        const other = c.props[g.end === "from" ? "to" : "from"] as ConnectorEnd;
+        const end: ConnectorEnd = hit && hit.id !== other.id && hit.id !== c.id ? { id: hit.id, x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 } : { x: Math.round(w.x), y: Math.round(w.y) };
+        store.update(c.id, { props: { ...c.props, [g.end]: end } });
+        break;
+      }
       case "connect": {
         connectRef.current?.setAttribute("d", "");
+        setHover(null);
         const w = camera.toWorld(pt.x, pt.y);
         const hit = topWidgetAt(w.x, w.y);
         const to: ConnectorEnd = hit && hit.id !== g.from.id ? { id: hit.id, x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 } : { x: w.x, y: w.y };
         // a click without a drag (and without a second widget) creates nothing
         if (!to.id && Math.hypot(w.x - g.start.x, w.y - g.start.y) * camera.zoom < 12) break;
+        const fw = g.from.id ? store.widgets.get(g.from.id) : undefined;
         const id = store.create({
           type: "connector",
-          ...connectorBox(g.start, to),
+          ...connectorBox(...endsBetween(fw, g.from, to.id ? hit : undefined, to)),
           props: { from: g.from, to, arrow: "end", color: "#334155", width: 2 },
         });
         p.setSelection(new Set([id]));
@@ -829,10 +893,26 @@ export function BoardCanvas(p: Props) {
             assetsUrl={p.assetsUrl}
           />
         ))}
-        {single && p.canEdit && !p.viewMode && !single.locked && (
+        <ConnectorLayer store={store} version={store.version} selection={p.selection} />
+        {/* handles above the arrows, whose hit areas would otherwise cover them */}
+        {single && single.type !== "connector" && p.canEdit && !p.viewMode && !single.locked && (
           <div className="handle" data-handle={single.id} style={{ transform: `translate(${single.x + single.w}px, ${single.y + single.h}px) scale(var(--iz))` }} />
         )}
-        <ConnectorLayer store={store} version={store.version} selection={p.selection} />
+        {single?.type === "connector" &&
+          p.canEdit &&
+          !p.viewMode &&
+          !single.locked &&
+          connectorPoints(single, store.widgets).map((pt, i) => (
+            <div
+              key={i}
+              className="handle conn-end"
+              data-conn-id={single.id}
+              data-conn-end={i === 0 ? "from" : "to"}
+              title="ドラッグしてつなぎ先を変える"
+              style={{ transform: `translate(${pt.x}px, ${pt.y}px) scale(var(--iz))` }}
+            />
+          ))}
+        {hover && store.widgets.get(hover) && <HoverOutline w={store.widgets.get(hover)!} />}
         <svg className="ink-preview">
           <path ref={connectRef} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
         </svg>
@@ -852,4 +932,9 @@ export function BoardCanvas(p: Props) {
       {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
     </div>
   );
+}
+
+/** Outline of the widget an arrow being drawn would attach to. */
+function HoverOutline({ w }: { w: WidgetData }) {
+  return <div className="attach-target" style={{ transform: `translate(${w.x}px, ${w.y}px)`, width: w.w, height: w.h }} />;
 }

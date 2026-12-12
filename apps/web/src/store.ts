@@ -18,6 +18,7 @@ import {
   type Visibility,
   type WidgetData,
 } from "@hiroba/shared";
+import { attachedIds, connectorBox, connectorPoints } from "./connector-geometry.ts";
 
 export interface Rect {
   x: number;
@@ -42,6 +43,8 @@ export class BoardStore {
   readonly widgets = new Map<string, WidgetData>();
   /** Connectors are drawn in their own layer from live geometry, not culled by bounding box. */
   readonly connectorIds = new Set<string>();
+  /** widget id → the connectors attached to it (their place follows the widget) */
+  private readonly attached = new Map<string, Set<string>>();
   private readonly entries = new Map<string, Entry>();
   private readonly tree = new RBush<Entry>();
   private readonly listeners = new Set<Listener>();
@@ -81,41 +84,80 @@ export class BoardStore {
       if (!(m instanceof Y.Map)) return;
       const w = widgetToJSON(id, m);
       this.widgets.set(id, w);
-      if (w.type === "connector") this.connectorIds.add(id);
-      const e = toEntry(w);
-      this.entries.set(id, e);
-      items.push(e);
+      if (w.type === "connector") this.attach(w);
       if (!this.maxZ || w.z > this.maxZ) this.maxZ = w.z;
       if (!this.minZ || w.z < this.minZ) this.minZ = w.z;
     });
+    for (const w of this.widgets.values()) {
+      const e = this.toEntry(w);
+      this.entries.set(w.id, e);
+      items.push(e);
+    }
     this.tree.load(items); // bulk load is much faster than inserts
     this.emit();
   }
 
   private refresh(ids: Set<string>) {
     const ymap = getWidgetsMap(this.doc);
+    const reindex = new Set<string>();
     for (const id of ids) {
-      const old = this.entries.get(id);
-      if (old) {
-        this.tree.remove(old);
-        this.entries.delete(id);
-      }
+      const prev = this.widgets.get(id);
+      if (prev?.type === "connector") this.detach(prev);
       const m = ymap.get(id);
-      this.connectorIds.delete(id);
       if (m instanceof Y.Map) {
         const w = widgetToJSON(id, m);
         this.widgets.set(id, w);
-        if (w.type === "connector") this.connectorIds.add(id);
-        const e = toEntry(w);
-        this.entries.set(id, e);
-        this.tree.insert(e);
+        if (w.type === "connector") this.attach(w);
         if (!this.maxZ || w.z > this.maxZ) this.maxZ = w.z;
         if (!this.minZ || w.z < this.minZ) this.minZ = w.z;
       } else {
         this.widgets.delete(id);
       }
+      reindex.add(id);
+      // connectors attached to a widget that moved, resized or went away move with it
+      this.attached.get(id)?.forEach((c) => reindex.add(c));
+    }
+    for (const id of reindex) {
+      const old = this.entries.get(id);
+      if (old) {
+        this.tree.remove(old);
+        this.entries.delete(id);
+      }
+      const w = this.widgets.get(id);
+      if (!w) continue;
+      const e = this.toEntry(w);
+      this.entries.set(id, e);
+      this.tree.insert(e);
     }
     this.emit();
+  }
+
+  private attach(c: WidgetData) {
+    this.connectorIds.add(c.id);
+    for (const id of attachedIds(c)) (this.attached.get(id) ?? this.attached.set(id, new Set()).get(id)!).add(c.id);
+  }
+
+  private detach(c: WidgetData) {
+    this.connectorIds.delete(c.id);
+    for (const id of attachedIds(c)) {
+      const set = this.attached.get(id);
+      set?.delete(c.id);
+      if (set?.size === 0) this.attached.delete(id);
+    }
+  }
+
+  /** Index entry: a connector's box comes from where it is drawn, not from its stored hint. */
+  private toEntry(w: WidgetData): Entry {
+    if (w.type !== "connector") return toEntry(w);
+    const [a, b] = connectorPoints(w, this.widgets);
+    return { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y), id: w.id };
+  }
+
+  /** The connectors attached to these widgets. */
+  connectorsOf(ids: Iterable<string>): Set<string> {
+    const out = new Set<string>();
+    for (const id of ids) this.attached.get(id)?.forEach((c) => out.add(c));
+    return out;
   }
 
   private emit() {
@@ -197,6 +239,22 @@ export class BoardStore {
         for (const [k, v] of Object.entries(patch)) m.set(k, v);
         m.set("updatedBy", this.userId);
         m.set("updatedAt", Date.now());
+      }
+      // keep the stored box of connectors that follow these widgets true (the server,
+      // exports and older clients read it); the mirror is refreshed after this transaction
+      const moved = patches.filter(([, p]) => "x" in p || "y" in p || "w" in p || "h" in p || "props" in p).map(([id]) => id);
+      if (!moved.length) return;
+      const live = new Map(this.widgets);
+      for (const [id] of patches) {
+        const m = ymap.get(id);
+        if (m) live.set(id, widgetToJSON(id, m));
+      }
+      for (const cid of new Set([...this.connectorsOf(moved), ...moved.filter((id) => live.get(id)?.type === "connector")])) {
+        const c = live.get(cid);
+        const m = ymap.get(cid);
+        if (!c || !m) continue;
+        const box = connectorBox(...connectorPoints(c, live));
+        if (box.x !== c.x || box.y !== c.y || box.w !== c.w || box.h !== c.h) for (const [k, v] of Object.entries(box)) m.set(k, v);
       }
     }, LOCAL_ORIGIN);
   }
