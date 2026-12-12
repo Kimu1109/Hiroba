@@ -154,7 +154,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   historyRoutes(app, db, sync);
   chatRoutes(app, db, sync, secrets);
   calendarRoutes(app, db, sync, calendars);
-  calendarLinkRoutes(app, db, calendars, config);
+  calendarLinkRoutes(app, db, calendars, config, sync);
   embedRoutes(app, db, config);
   const archives = transferRoutes(app, db, sync, config);
   templateCatalogRoutes(app, db, config, archives);

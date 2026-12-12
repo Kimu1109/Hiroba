@@ -455,4 +455,14 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       CREATE INDEX boards_template_source ON boards(template_source_id) WHERE template_source_id IS NOT NULL;
     `,
   },
+  {
+    id: "0017_calendar_ics_and_colors",
+    sql: `
+      -- read-only iCal URLs (M8, D60) and colours for events and linked calendars
+      ALTER TABLE calendar_links DROP CONSTRAINT IF EXISTS calendar_links_provider_check;
+      ALTER TABLE calendar_links ADD CONSTRAINT calendar_links_provider_check CHECK (provider IN ('google', 'caldav', 'ics'));
+      ALTER TABLE calendar_links ADD COLUMN color text;
+      ALTER TABLE calendar_events ADD COLUMN color text;
+    `,
+  },
 ];

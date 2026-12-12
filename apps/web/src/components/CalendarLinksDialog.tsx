@@ -1,6 +1,7 @@
 /** Connect a calendar widget to Google Calendar, iCloud or another CalDAV server (D32). */
 import { useCallback, useEffect, useState } from "react";
-import { IconAlertTriangle, IconBrandApple, IconBrandGoogle, IconCloud, IconRefresh, IconUnlink, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconBrandApple, IconBrandGoogle, IconCalendarEvent, IconCloud, IconRefresh, IconUnlink, IconX } from "@tabler/icons-react";
+import { PALETTE } from "@hiroba/shared";
 import { calendarLinksApi, errorMessage, type CalendarLink } from "../api.ts";
 import { Ico } from "../icons.tsx";
 import { appPath } from "../base.ts";
@@ -22,7 +23,7 @@ export function CalendarLinksDialog({ boardId, calId, onClose, onChanged }: { bo
   const [google, setGoogle] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [adding, setAdding] = useState<null | "icloud" | "caldav">(null);
+  const [adding, setAdding] = useState<null | "icloud" | "caldav" | "ics">(null);
 
   const load = useCallback(async () => {
     try {
@@ -80,7 +81,7 @@ export function CalendarLinksDialog({ boardId, calId, onClose, onChanged }: { bo
                 <li key={l.id} className="cal-link">
                   <div className="cal-link-main">
                     <strong>
-                      <Ico icon={l.provider === "google" ? IconBrandGoogle : IconCloud} size={16} /> {l.name}
+                      <Ico icon={l.provider === "google" ? IconBrandGoogle : l.provider === "ics" ? IconCalendarEvent : IconCloud} size={16} /> {l.name}
                     </strong>
                     <span className={`small ${l.status === "ok" ? "muted" : "error"}`}>
                       {l.status === "ok" ? (
@@ -102,6 +103,12 @@ export function CalendarLinksDialog({ boardId, calId, onClose, onChanged }: { bo
                         ))}
                       </select>
                     </label>
+                    <div className="row swatches" role="group" aria-label={`「${l.name}」の予定の色`}>
+                      <button className={`none${l.color === null ? " on" : ""}`} aria-label="色: なし" title="色なし" onClick={() => act(`c-${l.id}`, () => calendarLinksApi.setColor(boardId, calId, l.id, null))} />
+                      {PALETTE.map((c) => (
+                        <button key={c.id} className={l.color === c.id ? "on" : ""} style={{ background: c.strong }} aria-label={`色: ${c.name}`} title={c.name} onClick={() => act(`c-${l.id}`, () => calendarLinksApi.setColor(boardId, calId, l.id, c.id))} />
+                      ))}
+                    </div>
                   </div>
                   <div className="cal-link-actions">
                     <button onClick={() => act(`s-${l.id}`, () => calendarLinksApi.sync(boardId, calId, l.id))} disabled={!!busy}>
@@ -126,7 +133,9 @@ export function CalendarLinksDialog({ boardId, calId, onClose, onChanged }: { bo
           )
         )}
 
-        {adding ? (
+        {adding === "ics" ? (
+          <IcsForm boardId={boardId} calId={calId} onCancel={() => setAdding(null)} onDone={() => (setAdding(null), void load(), onChanged())} />
+        ) : adding ? (
           <CalDavForm boardId={boardId} calId={calId} icloud={adding === "icloud"} onCancel={() => setAdding(null)} onDone={() => (setAdding(null), void load(), onChanged())} />
         ) : (
           <div className="cal-link-add">
@@ -152,10 +161,52 @@ export function CalendarLinksDialog({ boardId, calId, onClose, onChanged }: { bo
               <Ico icon={IconCloud} />
               ほかの CalDAV
             </button>
+            <button onClick={() => setAdding("ics")}>
+              <Ico icon={IconCalendarEvent} />
+              iCal の URL (読み取り専用)
+            </button>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/** A read-only iCal (.ics) URL: holidays, school events, a published calendar (D60). */
+function IcsForm({ boardId, calId, onCancel, onDone }: { boardId: string; calId: string; onCancel(): void; onDone(): void }) {
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="cal-dav"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError("");
+        try {
+          await calendarLinksApi.addIcs(boardId, calId, url.trim());
+          onDone();
+        } catch (err) {
+          setError(errorMessage(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h3>iCal の URL</h3>
+      <p className="small muted">祝日や学校行事など、公開されているカレンダーの URL (.ics / webcal://) を読み取り専用で表示します。30 分ごとに読み直します。URL はほかの人には表示されません。</p>
+      <input type="url" pattern="(https?|webcals?)://.+" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… または webcal://…" required aria-label="iCal の URL" />
+      {error && <p className="error small">{error}</p>}
+      <div className="row-end">
+        <button type="button" onClick={onCancel}>
+          やめる
+        </button>
+        <button className="primary" disabled={busy}>
+          {busy ? "確認中…" : "つなぐ"}
+        </button>
+      </div>
+    </form>
   );
 }
 

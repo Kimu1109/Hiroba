@@ -161,15 +161,20 @@ export interface CalendarEvent {
   allDay: boolean;
   note: string;
   /** set when the event comes from (or goes to) an external calendar */
-  source?: "google" | "caldav" | null;
+  source?: "google" | "caldav" | "ics" | null;
   /** one occurrence of an external recurring series (edits change that occurrence only) */
   series?: boolean;
+  /** one of the 8 colour ids (M8): the event's own or its linked calendar's */
+  color?: string | null;
+  /** from a read-only iCal URL */
+  readOnly?: boolean;
 }
 
 export interface CalendarLink {
   id: string;
-  provider: "google" | "caldav";
+  provider: "google" | "caldav" | "ics";
   name: string;
+  color: string | null;
   privacyMode: "full" | "title" | "busy";
   status: "ok" | "error" | "disconnected";
   error: string | null;
@@ -190,6 +195,8 @@ export const calendarLinksApi = {
     call("PATCH", `${linksPath(boardId, calId)}/${enc(linkId)}`, { privacyMode }),
   sync: (boardId: string, calId: string, linkId: string) => call<{ link: CalendarLink }>("POST", `${linksPath(boardId, calId)}/${enc(linkId)}/sync`),
   remove: (boardId: string, calId: string, linkId: string) => call("DELETE", `${linksPath(boardId, calId)}/${enc(linkId)}`),
+  addIcs: (boardId: string, calId: string, url: string) => call<{ id: string }>("POST", `${linksPath(boardId, calId)}/ics`, { url }),
+  setColor: (boardId: string, calId: string, linkId: string, color: string | null) => call("PATCH", `${linksPath(boardId, calId)}/${enc(linkId)}`, { color }),
 };
 
 export interface Snapshot {
@@ -210,6 +217,11 @@ export const boardApi = {
   events: (boardId: string, calId: string, from: Date, to: Date) =>
     call<{ events: CalendarEvent[] }>("GET", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events?from=${from.toISOString()}&to=${to.toISOString()}`),
   /** scope "following": this occurrence of an external series and all after it */
+  importIcs: (boardId: string, calId: string, file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ imported: number }>("POST", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/import`, f);
+  },
   saveEvent: (boardId: string, calId: string, e: Omit<CalendarEvent, "id">, id?: string, scope: "this" | "following" = "this") =>
     id
       ? call<{ event?: CalendarEvent }>("PUT", `/api/boards/${enc(boardId)}/calendars/${enc(calId)}/events/${enc(id)}${scope === "following" ? "?scope=following" : ""}`, e)

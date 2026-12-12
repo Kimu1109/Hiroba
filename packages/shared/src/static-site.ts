@@ -14,7 +14,7 @@
  */
 import * as Y from "yjs";
 import { embedFrameUrl } from "./embed.ts";
-import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, FONT_STACKS, textCss, type FontKind } from "./style.ts";
+import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, FONT_STACKS, PALETTE, textCss, type FontKind } from "./style.ts";
 import { CALLOUT_TAILS, SHAPE_KINDS, shapePath, shapeTextBox } from "./shapes.ts";
 import { capMarkerDefs, capMarkerId, capsOf, connectorGeometry, lineColor, type Cap } from "./connector-geometry.ts";
 import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
@@ -25,6 +25,8 @@ export interface StaticEvent {
   startsAt: Date;
   endsAt: Date;
   allDay: boolean;
+  /** one of the 8 colour ids (M8) */
+  color?: string | null;
 }
 
 export interface StaticOptions {
@@ -134,7 +136,7 @@ a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;
 .card{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;display:flex;flex-direction:column;gap:4px;color:inherit;text-decoration:none}
 iframe{border:0;width:100%;height:100%;border-radius:12px}
 svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
-footer{text-align:center;color:#64748b;font-size:12px;padding:24px}`;
+.ev-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}footer{text-align:center;color:#64748b;font-size:12px;padding:24px}`;
 
 const FIT_JS = `(function(){function fit(){document.querySelectorAll('.fit').forEach(function(f){var s=f.firstElementChild,w=+s.dataset.w,h=+s.dataset.h,k=Math.min(1,f.clientWidth/w);s.style.transform='scale('+k+')';f.style.height=(h*k)+'px';f.style.overflow='hidden'})}addEventListener('resize',fit);fit()})();`;
 
@@ -285,7 +287,11 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
         const evs = o.events?.get(w.id) ?? [];
         const when = (e: StaticEvent) =>
           e.allDay ? e.startsAt.toISOString().slice(0, 10) : `${e.startsAt.toISOString().slice(0, 16).replace("T", " ")} (UTC)`;
-        const list = evs.length ? `<ul>${evs.map((e) => `<li>${esc(when(e))} ${esc(e.title)}</li>`).join("")}</ul>` : `<p class="muted">予定はありません。</p>`;
+        const dot = (e: StaticEvent) => {
+          const c = PALETTE.find((p) => p.id === e.color);
+          return c ? `<span class="ev-dot" style="background:${c.strong}"></span>` : "";
+        };
+        const list = evs.length ? `<ul>${evs.map((e) => `<li>${dot(e)}${esc(when(e))} ${esc(e.title)}</li>`).join("")}</ul>` : `<p class="muted">予定はありません。</p>`;
         return `<div class="w live" style="${box}"><h4>${esc(w.props.title || "カレンダー")}</h4>${list}</div>`;
       }
       case "plugin":

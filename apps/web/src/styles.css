@@ -670,3 +670,8 @@ a.embed-card:hover .embed-title { text-decoration: underline; }
 .connector-editor { display: flex; flex-direction: column; gap: 6px; }
 .cap-picks { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .cap-picks button { padding: 0 4px; min-height: 26px; display: inline-flex; align-items: center; }
+/* calendar colours and import (M8) */
+.cal-ev[style] { border-left: 3px solid; }
+.cal-import { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 6px; cursor: pointer; border-radius: 6px; }
+.cal-import:hover { background: #f1f5f9; }
+.swatches button.none { background: repeating-linear-gradient(45deg, #fff, #fff 4px, #e2e8f0 4px, #e2e8f0 8px); }

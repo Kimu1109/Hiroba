@@ -21,6 +21,7 @@ import type { Secrets } from "../secrets.ts";
 import type { Config } from "../config.ts";
 import { atLeast, boardAccess } from "../access.ts";
 import { newId } from "../ids.ts";
+import { IcsUrlProvider, type IcsUrlCredentials } from "./ics-url.ts";
 import { CalDavProvider, type CalDavCredentials } from "./caldav.ts";
 import { GOOGLE_ENDPOINTS, GoogleProvider, type GoogleApp, type GoogleCredentials } from "./google.ts";
 import { clampFields, RemoteAuthError, RemoteConflict, RemoteError, type EventFields, type Provider, type RemoteEvent } from "./types.ts";
@@ -38,7 +39,7 @@ export interface LinkRow {
   id: string;
   board_id: string;
   calendar_id: string;
-  provider: "google" | "caldav";
+  provider: "google" | "caldav" | "ics";
   account_user_id: string;
   display_name: string;
   credentials_enc: Buffer;
@@ -112,7 +113,7 @@ export class CalendarSync {
 
   // ---- credentials ----
 
-  seal(creds: GoogleCredentials | CalDavCredentials): Buffer {
+  seal(creds: GoogleCredentials | CalDavCredentials | IcsUrlCredentials): Buffer {
     return this.secrets.encrypt(JSON.stringify(creds));
   }
 
@@ -124,6 +125,7 @@ export class CalendarSync {
         await this.db.query("UPDATE calendar_links SET credentials_enc = $2 WHERE id = $1", [link.id, this.seal(c)]);
       });
     }
+    if (link.provider === "ics") return new IcsUrlProvider(creds as IcsUrlCredentials, this.config.allowPrivateFetch === true);
     return new CalDavProvider(creds as CalDavCredentials, this.config.allowPrivateFetch === true);
   }
 
@@ -165,7 +167,7 @@ export class CalendarSync {
     const due = await this.db
       .query<{ id: string }>(
         `SELECT id FROM calendar_links WHERE status <> 'disconnected'
-           AND (last_synced_at IS NULL OR last_synced_at < now() - make_interval(secs => CASE WHEN watch_expires_at > now() THEN $2 ELSE $1 END)
+           AND (last_synced_at IS NULL OR last_synced_at < now() - make_interval(secs => CASE WHEN watch_expires_at > now() OR provider = 'ics' THEN $2 ELSE $1 END)
                 OR (watch_expires_at IS NOT NULL AND watch_expires_at < now() + make_interval(secs => $3)))
          ORDER BY last_synced_at NULLS FIRST LIMIT 20`,
         [PULL_EVERY_MS / 1000, PULL_EVERY_WATCHED_MS / 1000, WATCH_RENEW_MS / 1000],

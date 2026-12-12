@@ -4,11 +4,11 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { WidgetData } from "@hiroba/shared";
+import { PALETTE, type WidgetData } from "@hiroba/shared";
 import { boardApi, errorMessage, type CalendarEvent } from "../api.ts";
 import { useBoard, useServerEvents } from "../board-context.tsx";
 import { ICON, Ico, TOOL_ICONS } from "../icons.tsx";
-import { IconBrandGoogle, IconCalendarShare, IconChevronLeft, IconChevronRight, IconCloud, IconDownload, IconPlus, IconRepeat, IconTrash, IconX } from "@tabler/icons-react";
+import { IconBrandGoogle, IconCalendarShare, IconChevronLeft, IconChevronRight, IconCloud, IconDownload, IconFileImport, IconPlus, IconRepeat, IconTrash, IconX } from "@tabler/icons-react";
 import { CalendarLinksDialog } from "./CalendarLinksDialog.tsx";
 
 const DAY = 86_400_000;
@@ -105,7 +105,30 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
             </a>
           )}
           {board?.online && canEdit && (
-            <button onClick={() => setLinksOpen(true)} title="外部カレンダー (Google / iCloud)" aria-label="外部カレンダー">
+            <label className="cal-import" title=".ics ファイルを読み込む" aria-label=".ics ファイルを読み込む">
+              <Ico icon={IconFileImport} size={ICON.small} />
+              <input
+                type="file"
+                accept=".ics,text/calendar"
+                hidden
+                onChange={async (ev) => {
+                  const f = ev.target.files?.[0];
+                  ev.target.value = "";
+                  if (!f || !board) return;
+                  try {
+                    const r = await boardApi.importIcs(board.boardId, calId, f);
+                    setError("");
+                    window.dispatchEvent(new CustomEvent("hiroba:toast", { detail: { text: `${r.imported} 件の予定を読み込みました` } }));
+                    void load();
+                  } catch (e) {
+                    setError(errorMessage(e));
+                  }
+                }}
+              />
+            </label>
+          )}
+          {board?.online && canEdit && (
+            <button onClick={() => setLinksOpen(true)} title="外部カレンダー (Google / iCloud / iCal)" aria-label="外部カレンダー">
               <Ico icon={IconCalendarShare} size={ICON.small} />
             </button>
           )}
@@ -137,7 +160,7 @@ export function CalendarWidget({ w }: { w: WidgetData }) {
                 )}
               </div>
               {list.slice(0, max).map((e) => (
-                <button key={e.id} className={`cal-ev${e.allDay ? " allday" : ""}${e.source ? " ext" : ""}`} onClick={() => setDialog({ event: e })} title={e.title}>
+                <button key={e.id} className={`cal-ev${e.allDay ? " allday" : ""}${e.source ? " ext" : ""}`} style={eventColors(e.color)} onClick={() => setDialog({ event: e })} title={e.title}>
                   {e.source && <Ico icon={e.series ? IconRepeat : e.source === "google" ? IconBrandGoogle : IconCloud} size={11} className="cal-src" />}
                   {!e.allDay && <span className="cal-time">{hm(new Date(e.startsAt))}</span>} {e.title}
                 </button>
@@ -202,7 +225,9 @@ function EventDialog({
   const [scope, setScope] = useState<"this" | "following">("this");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const readOnly = !canEdit;
+  // events from a read-only iCal URL are not editable on the board
+  const readOnly = !canEdit || !!event?.readOnly;
+  const [color, setColor] = useState<string | null>(event?.color ?? null);
 
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -214,10 +239,11 @@ function EventDialog({
             title,
             allDay,
             note,
+            color,
             startsAt: `${date}T00:00:00Z`,
             endsAt: new Date(new Date(`${endDate < date ? date : endDate}T00:00:00Z`).getTime() + DAY).toISOString(),
           }
-        : { title, allDay, note, startsAt: new Date(`${date}T${start}`).toISOString(), endsAt: new Date(`${endDate}T${end}`).toISOString() };
+        : { title, allDay, note, color, startsAt: new Date(`${date}T${start}`).toISOString(), endsAt: new Date(`${endDate}T${end}`).toISOString() };
       await onSave(body, event?.id, scope);
       onClose();
     } catch (err) {
@@ -261,6 +287,15 @@ function EventDialog({
           メモ
           <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} readOnly={readOnly} />
         </label>
+        {!readOnly && (
+          <div className="row swatches" role="group" aria-label="予定の色">
+            <button type="button" className={`none${color === null ? " on" : ""}`} aria-label="色: なし" title="カレンダーの色" onClick={() => setColor(null)} />
+            {PALETTE.map((c) => (
+              <button type="button" key={c.id} className={color === c.id ? "on" : ""} style={{ background: c.strong }} aria-label={`色: ${c.name}`} title={c.name} onClick={() => setColor(c.id)} />
+            ))}
+          </div>
+        )}
+        {event?.readOnly && <p className="small muted">iCal の URL から読み込んだ予定です。変更は元のカレンダーで行ってください。</p>}
         {event?.series && !readOnly && (
           <fieldset className="series-scope">
             <legend>繰り返しの予定です。変更・削除するのは</legend>
@@ -300,6 +335,12 @@ function EventDialog({
       </form>
     </div>
   );
+}
+
+/** Chip colours for an event colour id (one of the 8; none: the default look). */
+function eventColors(id: string | null | undefined): React.CSSProperties | undefined {
+  const c = PALETTE.find((p) => p.id === id);
+  return c ? { background: c.light, borderLeftColor: c.strong, color: "#1e293b" } : undefined;
 }
 
 const hmInput = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

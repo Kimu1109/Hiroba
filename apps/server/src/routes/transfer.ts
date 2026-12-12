@@ -162,15 +162,15 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     const doc = docFromState(state);
 
     // upcoming events (90 days), shown as visitors would see them
-    const rows = await db.query<{ calendar_id: string; title: string; starts_at: Date; ends_at: Date; all_day: boolean; privacy_mode: string | null }>(
-      `SELECT e.calendar_id, e.title, e.starts_at, e.ends_at, e.all_day, l.privacy_mode FROM calendar_events e LEFT JOIN calendar_links l ON l.id = e.link_id
+    const rows = await db.query<{ calendar_id: string; title: string; starts_at: Date; ends_at: Date; all_day: boolean; privacy_mode: string | null; color: string | null }>(
+      `SELECT e.calendar_id, e.title, e.starts_at, e.ends_at, e.all_day, l.privacy_mode, COALESCE(e.color, l.color) AS color FROM calendar_events e LEFT JOIN calendar_links l ON l.id = e.link_id
         WHERE e.board_id = $1 AND e.deleted_at IS NULL AND e.ends_at > now() AND e.starts_at < now() + interval '90 days' ORDER BY e.starts_at LIMIT 500`,
       [id],
     );
     const events = new Map<string, StaticEvent[]>();
     for (const r of rows) {
       const list = events.get(r.calendar_id) ?? events.set(r.calendar_id, []).get(r.calendar_id)!;
-      if (list.length < 30) list.push({ title: r.privacy_mode === "busy" ? "予定あり" : r.title, startsAt: r.starts_at, endsAt: r.ends_at, allDay: r.all_day });
+      if (list.length < 30) list.push({ title: r.privacy_mode === "busy" ? "予定あり" : r.title, startsAt: r.starts_at, endsAt: r.ends_at, allDay: r.all_day, color: r.color });
     }
 
     // buttons to other boards link to those boards' public pages (others are left without a link)

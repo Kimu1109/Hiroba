@@ -199,6 +199,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   // guests edit public-edit boards when the owner allows it, once they have an identity
   const canEdit = isGuest ? policy.canEdit && !!(user || guest) : isMemberEditor && !publicMode;
   const canAddImages = !isGuest || policy.canUploadImage;
+  /** widgets this person may change (guests: their own, unless the owner lets them edit others'); the server checks it too */
+  const mayChange = (w: WidgetData) => canEdit && !w.locked && (!isGuest || policy.canEditOthers || w.createdBy === userId);
   const tools = TOOLS.filter((x) => x.t !== "image" || canAddImages);
   // public pages on phones open as a vertical article of frames (D17), unless the visitor came to write
   const [reflow, setReflow] = useState(() => !!publicMode && window.innerWidth < 768 && !canEdit);
@@ -807,10 +809,10 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           <div className="row">
             <span className="muted">{selected.length === 1 ? typeLabel(one!.type) : `${selected.length} 個選択`}</span>
           </div>
-          <StyleEditor store={store} selected={selected} />
-          {selected.some((w) => w.type === "shape") && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape")} />}
+          <StyleEditor store={store} selected={selected.filter(mayChange)} />
+          {selected.some((w) => w.type === "shape" && mayChange(w)) && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape" && mayChange(w))} />}
           {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
-          {selected.some((w) => w.type === "connector") && <ConnectorEditor store={store} lines={selected.filter((w) => w.type === "connector")} />}
+          {selected.some((w) => w.type === "connector" && mayChange(w)) && <ConnectorEditor store={store} lines={selected.filter((w) => w.type === "connector" && mayChange(w))} />}
           {(one?.type === "chat" || one?.type === "calendar") && (
             <label className="row">
               タイトル

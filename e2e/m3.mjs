@@ -151,6 +151,7 @@ ok("an ordinary link is shown as a link card from the server's preview");
 await O.keyboard.press("Escape");
 await O.keyboard.press("c");
 await O.mouse.click(1150, 450);
+await O.keyboard.press("Escape"); // the inspector of the new calendar would cover its own toolbar
 await O.getByRole("button", { name: "外部カレンダー" }).click();
 const links = O.getByRole("dialog", { name: "外部カレンダー" });
 await links.getByRole("button", { name: "iCloud をつなぐ" }).waitFor();
