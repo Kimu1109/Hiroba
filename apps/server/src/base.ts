@@ -31,8 +31,8 @@ export function basePathOf(publicUrl: string): string {
  * point them at the base; and tell the app its base (a <meta>, since the CSP
  * allows no inline script).
  */
-export function appHtml(html: string, base: string): string {
+export function appHtml(html: string, base: string, fonts: "bundled" | "system" = "bundled"): string {
   return html
     .replace(/(src|href)="\.\/static\//g, `$1="${base}/static/`)
-    .replace("<head>", `<head>\n    <meta name="hiroba-base" content="${base}">`);
+    .replace("<head>", `<head>\n    <meta name="hiroba-base" content="${base}">${fonts === "system" ? `\n    <meta name="hiroba-fonts" content="system">` : ""}`);
 }

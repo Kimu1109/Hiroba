@@ -56,6 +56,7 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     embedHosts: ["embed.example.org"],
     pluginCatalogs: [],
     templateCatalogs: [],
+    fonts: "bundled",
     oidc: null,
     google: null,
     calendarPollMs: 0,

@@ -21,7 +21,7 @@ import { StoreContext } from "./richtext.tsx";
 import { ConnectorLayer } from "./connectors.tsx";
 import { connectorBox, connectorPoints, endsBetween, type Pt } from "@hiroba/shared";
 import type { ConnectorEnd } from "@hiroba/shared";
-import { insideShape, isHttpUrl } from "@hiroba/shared";
+import { FONT_STACKS, insideShape, isHttpUrl } from "@hiroba/shared";
 import { brokenLink, openBoardLink } from "./board-links.ts";
 import { copyFormat, pasteFormat } from "./format-painter.ts";
 
@@ -904,7 +904,7 @@ export function BoardCanvas(p: Props) {
     >
       <canvas ref={canvasRef} className="lod" />
       <StoreContext.Provider value={store}>
-      <div ref={worldRef} className="world">
+      <div ref={worldRef} className="world" style={store.meta.defaultFont ? { fontFamily: FONT_STACKS[store.meta.defaultFont] } : undefined}>
         {visible.map((w) => w.type === "connector" ? null : (
           <WidgetView
             key={w.id}

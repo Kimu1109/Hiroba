@@ -25,6 +25,11 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@fontsource/klee-one": "^5.3.2",
+    "@fontsource/m-plus-1-code": "^5.3.2",
+    "@fontsource/noto-sans-jp": "^5.3.2",
+    "@fontsource/noto-serif-jp": "^5.3.2",
+    "@fontsource/zen-maru-gothic": "^5.3.2",
     "@types/rbush": "^4.0.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

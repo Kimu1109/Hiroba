@@ -57,12 +57,14 @@ export type FontKind = (typeof FONT_KINDS)[number];
 export const FONT_LABELS: Record<FontKind, string> = { sans: "ゴシック", serif: "明朝", rounded: "丸ゴシック", hand: "手書き風", mono: "等幅" };
 /** The bundled web font first, then what the device has. */
 export const FONT_STACKS: Record<FontKind, string> = {
-  sans: `"Hiroba Sans", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, system-ui, sans-serif`,
-  serif: `"Hiroba Serif", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif`,
-  rounded: `"Hiroba Rounded", "Hiragino Maru Gothic ProN", "Zen Maru Gothic", "Hiroba Sans", sans-serif`,
-  hand: `"Hiroba Hand", "Klee One", "Hiroba Sans", sans-serif`,
-  mono: `"Hiroba Mono", "M PLUS 1 Code", ui-monospace, SFMono-Regular, Menlo, monospace`,
+  sans: `"Noto Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, system-ui, sans-serif`,
+  serif: `"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif`,
+  rounded: `"Zen Maru Gothic", "Hiragino Maru Gothic ProN", "Noto Sans JP", sans-serif`,
+  hand: `"Klee One", "Noto Sans JP", sans-serif`,
+  mono: `"M PLUS 1 Code", ui-monospace, SFMono-Regular, Menlo, monospace`,
 };
+/** The bundled font of each kind (their files are in the web build; the static export copies what a page uses). */
+export const FONT_FAMILIES: Record<FontKind, string> = { sans: "Noto Sans JP", serif: "Noto Serif JP", rounded: "Zen Maru Gothic", hand: "Klee One", mono: "M PLUS 1 Code" };
 
 // ---- text sizes ----
 
@@ -143,7 +145,7 @@ export function textCss(type: string, style: WidgetStyle, boardFont?: FontKind, 
   if (font) css.fontFamily = FONT_STACKS[font];
   if (style.textColor) css.color = style.textColor;
   else if (style.fill && (type === "sticky" || type === "shape" || type === "button") && lightness(style.fill) < 0.45) css.color = "#ffffff"; // readable on dark fills
-  if (style.fontWeight) css.fontWeight = style.fontWeight === "bold" ? 700 : 400;
+  if (style.fontWeight) css.fontWeight = style.fontWeight === "bold" ? (font === "hand" ? 600 : 700) : 400;
   if (style.fontStyle) css.fontStyle = style.fontStyle;
   if (style.textAlign) css.textAlign = style.textAlign;
   return css;

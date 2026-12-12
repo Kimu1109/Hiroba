@@ -4,6 +4,7 @@ import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconWorldD
 import { errorMessage, moderationApi, templatesApi, templateDistApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
 import { Ico } from "../icons.tsx";
 import { navigate } from "../router.ts";
+import { FONT_KINDS, FONT_LABELS, FONT_STACKS, type FontKind } from "@hiroba/shared";
 import { appUrl } from "../base.ts";
 
 const ago = (iso: string) => {
@@ -11,8 +12,21 @@ const ago = (iso: string) => {
   return s < 60 ? "たった今" : s < 3600 ? `${Math.floor(s / 60)} 分前` : s < 86400 ? `${Math.floor(s / 3600)} 時間前` : new Date(iso).toLocaleString();
 };
 
-export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Board; onClose(): void; onJump(widgetId: string): void; onDone(msg: string): void }) {
-  const [tab, setTab] = useState<"activity" | "reports" | "bans" | "data">("activity");
+export function ModerationDialog({
+  board,
+  onClose,
+  onJump,
+  onDone,
+  look,
+}: {
+  board: Board;
+  onClose(): void;
+  onJump(widgetId: string): void;
+  onDone(msg: string): void;
+  /** the board's look (M8): its default font; only the owner changes it */
+  look?: { defaultFont?: FontKind; setDefaultFont(f: FontKind | undefined): void };
+}) {
+  const [tab, setTab] = useState<"activity" | "reports" | "bans" | "data" | "look">("activity");
   const [actors, setActors] = useState<Actor[] | null>(null);
   const [reports, setReports] = useState<Report[] | null>(null);
   const [bans, setBans] = useState<Ban[] | null>(null);
@@ -85,6 +99,11 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
           <button role="tab" aria-selected={tab === "data"} className={tab === "data" ? "on" : ""} onClick={() => setTab("data")}>
             複製・書き出し
           </button>
+          {look && board.role === "owner" && (
+            <button role="tab" aria-selected={tab === "look"} className={tab === "look" ? "on" : ""} onClick={() => setTab("look")}>
+              見た目
+            </button>
+          )}
         </div>
         {error && <p className="error">{error}</p>}
 
@@ -188,6 +207,22 @@ export function ModerationDialog({ board, onClose, onJump, onDone }: { board: Bo
               ))}
             </ul>
           ))}
+        {tab === "look" && look && (
+          <section>
+            <label className="field">
+              ボードの既定のフォント
+              <select aria-label="ボードの既定のフォント" value={look.defaultFont ?? ""} onChange={(e) => look.setDefaultFont((e.target.value || undefined) as FontKind | undefined)}>
+                <option value="">ゴシック (標準)</option>
+                {FONT_KINDS.map((f) => (
+                  <option key={f} value={f} style={{ fontFamily: FONT_STACKS[f] }}>
+                    {FONT_LABELS[f]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="small muted">フォントを選んでいない部品の文字がこのフォントになります。部品ごとの設定が優先されます。</p>
+          </section>
+        )}
         {tab === "data" && (
           <div className="export-box">
             <p>

@@ -48,6 +48,8 @@ export interface Config {
   google: { clientId: string; clientSecret: string } | null;
   /** plugin catalogs offered on the admin page until the admin edits the list (PLUGIN_CATALOGS, comma separated) */
   pluginCatalogs: string[];
+  /** "bundled": the web fonts shipped with the app (D58); "system": the device's fonts only (FONTS=system) */
+  fonts: "bundled" | "system";
   /** template catalogs offered on the admin page until the admin edits the list (TEMPLATE_CATALOGS, comma separated) */
   templateCatalogs: string[];
   /** Tests only (never from the environment): */
@@ -87,6 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appSecret: env.APP_SECRET ?? "",
     embedHosts: parseHostList(env.EMBED_ALLOWED_HOSTS),
     pluginCatalogs: (env.PLUGIN_CATALOGS ?? "").split(",").map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)),
+    fonts: env.FONTS === "system" ? "system" : "bundled",
     templateCatalogs: (env.TEMPLATE_CATALOGS ?? "").split(",").map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)),
     google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null,
     oidc:

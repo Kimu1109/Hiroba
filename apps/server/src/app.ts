@@ -174,7 +174,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     reply
       .header("Content-Type", "text/html; charset=utf-8")
       .header("Cache-Control", "no-cache")
-      .send(appHtml(await readFile(join(dist, "index.html"), "utf8"), config.basePath));
+      .send(appHtml(await readFile(join(dist, "index.html"), "utf8"), config.basePath, config.fonts));
   if (dist) {
     // wildcard: look files up per request, so a rebuild while running is served correctly
     await app.register(fastifyStatic, { root: dist, prefix: "/", wildcard: true, index: false });

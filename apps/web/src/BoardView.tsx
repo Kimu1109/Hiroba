@@ -938,6 +938,10 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: id });
           }}
           onDone={(text) => setToast({ text })}
+          look={{
+            defaultFont: store.meta.defaultFont,
+            setDefaultFont: (f) => store.setMeta("defaultFont", f ?? null),
+          }}
         />
       )}
       {historyOpen && <HistoryDialog board={board} onClose={() => setHistoryOpen(false)} onRestored={(text) => setToast({ text })} />}

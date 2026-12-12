@@ -14,7 +14,7 @@
  */
 import * as Y from "yjs";
 import { embedFrameUrl } from "./embed.ts";
-import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, textCss, type FontKind } from "./style.ts";
+import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, FONT_STACKS, textCss, type FontKind } from "./style.ts";
 import { CALLOUT_TAILS, SHAPE_KINDS, shapePath, shapeTextBox } from "./shapes.ts";
 import { connectorPoints } from "./connector-geometry.ts";
 import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
@@ -177,7 +177,13 @@ addEventListener('keydown',function(e){if(e.target.closest&&e.target.closest('in
 if(!go(location.hash,false))all(false);
 })();`;
 
-export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; images: string[] } {
+/** A font the page uses (D58): the export copies its files for the characters on the page. */
+export interface StaticFont {
+  kind: FontKind;
+  bold: boolean;
+}
+
+export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; images: string[]; fonts: StaticFont[] } {
   const ymap = getWidgetsMap(doc);
   const metaFont = getMetaMap(doc).get("defaultFont");
   const boardFont = (FONT_KINDS as readonly unknown[]).includes(metaFont) ? (metaFont as FontKind) : undefined;
@@ -194,6 +200,8 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
     }
   });
   const images = new Set<string>();
+  // fonts on the page: the board's default (or ゴシック) for everything, plus each widget's own
+  const fontUse = new Map<FontKind, boolean>([[boardFont ?? "sans", false]]);
   const frames = orderFrames([...all.values()].filter((w) => w.type === "frame"));
   const area = (w: WidgetData) => w.w * w.h;
   // each widget belongs to the smallest frame its centre is in
@@ -216,6 +224,7 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
   };
   const anchor = (frameId: string | null) => (frameId ? `#s-${esc(frameId)}` : "#");
   const canvas = o.layout === "canvas";
+  const bodyFont = `.stage,#stage{font-family:${FONT_STACKS[boardFont ?? "sans"].replace(/"/g, "'")}}`;
   const jumpHref = (a: JumpTarget): string | null => {
     if (a.kind === "openUrl") return safeHref(a.url);
     if (canvas && a.kind === "jumpToWidget") return all.has(a.widgetId) ? `#w=${encodeURIComponent(a.widgetId)}` : null;
@@ -230,6 +239,8 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
     const box = `left:${px(w.x - ox)};top:${px(w.y - oy)};width:${px(w.w)};height:${px(w.h)}${w.rotation ? `;transform:rotate(${num(w.rotation, 0, -360, 360)}deg)` : ""}`;
     // only values from the style table reach the page (old boards may hold anything)
     const st = cleanStyle(w.style);
+    const kind = st.fontFamily ?? boardFont ?? "sans";
+    fontUse.set(kind, (fontUse.get(kind) ?? false) || st.fontWeight === "bold");
     const auto = st.fontSize === "auto" ? autoFontSize(String(w.text ?? ""), w.w, w.h) : undefined;
     const tcss = cssText(textCss(w.type, st, boardFont, auto));
     const va = st.verticalAlign ?? (w.type === "shape" ? "middle" : "top");
@@ -318,7 +329,8 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
     return `<div class="fit"><div class="stage" data-w="${Math.ceil(w)}" data-h="${Math.ceil(h)}" style="width:${px(w)};height:${px(h)}">${sorted.map((m) => widgetHtml(m, x, y)).join("")}${connectorsIn(ids, x, y)}</div></div>`;
   };
 
-  if (canvas) return { html: canvasPage(), images: [...images] };
+  const fonts = (): StaticFont[] => [...fontUse].map(([kind, bold]) => ({ kind, bold }));
+  if (canvas) return { html: canvasPage(), images: [...images], fonts: fonts() };
 
   /** The whole board on one stage, with the pan/zoom script and a list of frames to jump to. */
   function canvasPage(): string {
@@ -353,7 +365,8 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
 <title>${esc(o.title)}</title>
 ${o.description ? `<meta name="description" content="${esc(o.description)}">` : ""}
 <meta property="og:title" content="${esc(o.title)}">
-<style>${CSS}${CANVAS_CSS}</style>
+<!--hiroba-fonts-->
+<style>${CSS}${CANVAS_CSS}${bodyFont}</style>
 </head>
 <body class="canvas">
 <header class="bar"><h1>${esc(o.title)}</h1>${nav}<button class="ctl" data-zoom="out" aria-label="縮小">−</button><button class="ctl" data-zoom="in" aria-label="拡大">+</button><button class="ctl" data-zoom="all">全体</button></header>
@@ -389,7 +402,8 @@ ${o.description ? `<meta name="description" content="${esc(o.description)}">` : 
 <title>${esc(o.title)}</title>
 ${o.description ? `<meta name="description" content="${esc(o.description)}">` : ""}
 <meta property="og:title" content="${esc(o.title)}">
-<style>${CSS}</style>
+<!--hiroba-fonts-->
+<style>${CSS}${bodyFont}</style>
 </head>
 <body>
 <header class="site"><h1>${esc(o.title)}</h1></header>
@@ -400,5 +414,5 @@ ${sections.join("\n")}
 </body>
 </html>
 `;
-  return { html, images: [...images] };
+  return { html, images: [...images], fonts: fonts() };
 }

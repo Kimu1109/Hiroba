@@ -57,7 +57,7 @@ describe("the style table (D56)", () => {
     getWidgetsMap(doc).set("s", createWidgetMap(sticky({ text: "大きな字", style: { fontSize: 36, fontFamily: "serif", textColor: "#dc2626", verticalAlign: "bottom" } })));
     getWidgetsMap(doc).set("bad", createWidgetMap(sticky({ x: 300, text: "x", style: { textColor: "red;background:url(//evil)" } })));
     const { html } = renderStaticSite(doc, { title: "t", imagePath: () => null });
-    expect(html).toMatch(/class="w sticky va-bottom"[^>]*font-size:36px[^>]*font-family:'Hiroba Serif'[^>]*color:#dc2626/);
+    expect(html).toMatch(/class="w sticky va-bottom"[^>]*font-size:36px[^>]*font-family:'Noto Serif JP'[^>]*color:#dc2626/);
     expect(html).not.toContain("evil");
   });
 

@@ -145,9 +145,9 @@ function ShapeBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
   );
 }
 
-/** The board's default font (board settings), if it has one. */
+/** Widgets without a font of their own take the board's default font from the canvas (CSS), so none is passed here. */
 function useBoardFont(): FontKind | undefined {
-  return useStore()?.meta.defaultFont;
+  return undefined;
 }
 
 type TextBodyProps = Pick<WidgetViewProps, "w" | "editing" | "onTextChange" | "onEditEnd">;
@@ -192,7 +192,7 @@ function RichBody({ w, editing, onEditEnd }: { w: WidgetData; editing: boolean; 
   const fragment = store?.getRich(w.id);
   if (!store || !fragment) return null;
   // (hooks before the early return below)
-  const css = textCss("text", w.style as WidgetStyle, store?.meta.defaultFont) as React.CSSProperties;
+  const css = textCss("text", w.style as WidgetStyle) as React.CSSProperties;
   if (editing)
     return (
       <div className="rich" style={css}>

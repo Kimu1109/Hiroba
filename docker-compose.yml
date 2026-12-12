@@ -28,6 +28,7 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       PLUGIN_CATALOGS: ${PLUGIN_CATALOGS:-}
       TEMPLATE_CATALOGS: ${TEMPLATE_CATALOGS:-}
+      FONTS: ${FONTS:-bundled}
       NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768}
     volumes:
       - app-data:/data

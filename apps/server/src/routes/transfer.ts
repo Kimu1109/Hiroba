@@ -28,6 +28,7 @@ import { atLeast, boardAccess, type BoardRow } from "../access.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId } from "../ids.ts";
 import { assetDir, ingestImage } from "./assets.ts";
+import { fontsForPage } from "../static-fonts.ts";
 
 const FORMAT = "hiroba-board";
 const VERSION = 1;
@@ -200,7 +201,14 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       boardHref,
       layout,
     });
-    const files: Zippable = { "index.html": strToU8(site.html) };
+    // the fonts the page uses, only the slices with characters on the page (D58)
+    const fonts = await fontsForPage(config.webDist, site.html, site.fonts);
+    const html = site.html.replace("<!--hiroba-fonts-->", fonts.files.size ? '<link rel="stylesheet" href="fonts/fonts.css">' : "");
+    const files: Zippable = { "index.html": strToU8(html) };
+    if (fonts.files.size) {
+      files["fonts/fonts.css"] = strToU8(fonts.css);
+      for (const [name, buf] of fonts.files) files[`fonts/${name}`] = [buf, { level: 0 }];
+    }
     for (const src of site.images) {
       const hash = src.slice("/assets/".length);
       const buf = await readFile(join(assetDir(config, hash), "1024.webp")).catch(() => null);
