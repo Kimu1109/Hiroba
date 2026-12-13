@@ -9,7 +9,7 @@
  */
 import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { BoardGuard, boardLinksOf, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, widgetToJSON, type Actor, type BoardPolicy, type Change, type WidgetData } from "@hiroba/shared";
+import { BoardGuard, boardLinksOf, boardOfMembersDoc, cloneWidgetMap, docFromState, getWidgetsMap, membersDocName, replyFingerprint, restoreInto, widgetToJSON, type Actor, type BoardPolicy, type Change, type ReplyScope, type WidgetData } from "@hiroba/shared";
 import { newId } from "./ids.ts";
 import type { Guests } from "./guests.ts";
 import type { Secrets } from "./secrets.ts";
@@ -51,6 +51,25 @@ const UPDATE_RATE = { member: 120, guest: 40 };
 export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets, log: (msg: string, extra?: object) => void) {
   const guards = new Map<string, BoardGuard>();
   const policies = new Map<string, BoardPolicy>();
+  /** board → reply id → what the server wrote (M11, D74): a reply brought back whole must match */
+  const knownReplies = new Map<string, Map<string, { fp: string; scope: ReplyScope }>>();
+  async function loadKnownReplies(boardId: string) {
+    if (knownReplies.has(boardId)) return;
+    const rows = await db.query<{ id: string; fingerprint: string; scope: ReplyScope }>("SELECT id, fingerprint, scope FROM sticky_replies WHERE board_id = $1 AND deleted_at IS NULL", [boardId]);
+    knownReplies.set(boardId, new Map(rows.map((r) => [r.id, { fp: r.fingerprint, scope: r.scope }])));
+  }
+  /** The replies service tells what it wrote (or removed: null). */
+  function noteReply(boardId: string, replyId: string, v: { fp: string; scope: ReplyScope } | null) {
+    const m = knownReplies.get(boardId);
+    if (!m) return;
+    if (v) m.set(replyId, v);
+    else m.delete(replyId);
+  }
+  /** The board a document belongs to, and whether it is the members' document (D78). */
+  const docInfo = (name: string) => {
+    const b = boardOfMembersDoc(name);
+    return b ? { boardId: b, members: true } : { boardId: name, members: false };
+  };
   const stats: SyncStats = { accepted: 0, rejected: 0, checkMicros: [], lastRejections: [] };
 
   // Rolling back a rejected update rebuilds the shadow doc (O(board size)), so
@@ -138,9 +157,44 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       if (!widgets.size) deletedAt.delete(boardId);
       if (!gone.length) continue;
       await db.query("DELETE FROM reactions WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, gone]);
+      // replies attached to what is gone go too (D74); detached ones stay
+      await sweepReplies(boardId, new Set(gone)).catch(() => {});
       await db.query("DELETE FROM poll_votes WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, gone]);
       await db.query("DELETE FROM dot_votes v USING dot_vote_sessions s WHERE v.session_id = s.id AND s.board_id = $1 AND v.widget_id = ANY($2)", [boardId, gone]);
     }
+  }
+
+  /** Remove the attached replies (both documents) of widgets that are gone for good, and their rows. */
+  async function sweepReplies(boardId: string, gone: Set<string>) {
+    const main = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+    const all = new Map<string, WidgetData>();
+    const scopeOf = new Map<string, ReplyScope>();
+    const read = (doc: Y.Doc, scope: ReplyScope) =>
+      getWidgetsMap(doc).forEach((m, id) => {
+        if (m instanceof Y.Map) {
+          all.set(id, widgetToJSON(id, m));
+          scopeOf.set(id, scope);
+        }
+      });
+    read(main, "board");
+    read(await membersDoc(boardId), "members");
+    const doomed = { board: [] as string[], members: [] as string[] };
+    for (const w of all.values()) {
+      if (w.type !== "reply" || !w.reply?.attached) continue;
+      // only replies hanging (through attached replies) on a widget that is gone
+      let cur: WidgetData | undefined = w;
+      while (cur?.type === "reply" && cur.reply?.attached && cur.reply.to && all.has(cur.reply.to)) cur = all.get(cur.reply.to);
+      const anchor = cur?.type === "reply" && cur.reply?.attached ? cur.reply.to : undefined;
+      if (anchor && gone.has(anchor) && !all.has(anchor)) doomed[scopeOf.get(w.id)!].push(w.id);
+    }
+    for (const scope of ["board", "members"] as const) {
+      if (!doomed[scope].length) continue;
+      await transactOn(boardId, scope, (doc) => doomed[scope].forEach((id) => getWidgetsMap(doc).delete(id)));
+    }
+    const ids = [...doomed.board, ...doomed.members];
+    if (ids.length) await db.query("UPDATE sticky_replies SET deleted_at = now() WHERE board_id = $1 AND id = ANY($2) AND deleted_at IS NULL", [boardId, ids]);
+    ids.forEach((id) => noteReply(boardId, id, null));
+    await db.query("DELETE FROM widget_watches WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, [...gone]]);
   }
 
   /** "Assigned" notifications (D63): someone else put a member in charge of a checklist item. */
@@ -165,8 +219,17 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   // "board|actor" -> when a baseline was saved for that writer (see beforeSync)
   const baselines = new Map<string, number>();
 
-  async function store(boardId: string, doc: Y.Doc) {
+  async function store(docName: string, doc: Y.Doc) {
     const state = Buffer.from(Y.encodeStateAsUpdate(doc));
+    const { boardId, members } = docInfo(docName);
+    if (members) {
+      await db.query(
+        `INSERT INTO board_member_docs (board_id, state, updated_at) VALUES ($1, $2, now())
+         ON CONFLICT (board_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`,
+        [boardId, state],
+      ).catch(() => {}); // the board may have been deleted meanwhile
+      return;
+    }
     await maybeAutoSnapshot(boardId, doc, state);
     await db.query(
       `INSERT INTO board_docs (board_id, state, updated_at) VALUES ($1, $2, now())
@@ -213,7 +276,8 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     debounce: 2000,
     maxDebounce: 10_000,
 
-    async onAuthenticate({ documentName, requestHeaders, connectionConfig }) {
+    async onAuthenticate({ documentName: docName, requestHeaders, connectionConfig }) {
+      const { boardId: documentName, members } = docInfo(docName);
       const cookie = requestHeaders.get("cookie");
       const user = await auth.userFromCookieHeader(cookie);
       const guest = user ? null : await guests.fromCookieHeader(cookie);
@@ -224,6 +288,8 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       if (!access) throw new Error("no access");
       // draft mode: visitors get the published version over HTTP, never the live document
       if (seesPublished(access)) throw new Error("draft");
+      // the members' document (D78): members only (participants and viewers included), never visitors or guests
+      if (members && !access.member) throw new Error("members only");
       const ctx: SyncContext = {
         member: access.member,
         actor: { role: access.role, userId: user?.id ?? guest?.id ?? "anonymous" },
@@ -237,8 +303,9 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       const policy = policyOf(access.board);
       // guests write only when the owner allows it, and only with an identity (login or guest cookie)
       const guestCanWrite = access.role === "guest" && policy.guestPolicy.canEdit && actorKey !== "anon";
-      if (access.role === "viewer" || (access.role === "guest" && !guestCanWrite)) connectionConfig.readOnly = true;
-      policies.set(documentName, policy);
+      if (access.role === "viewer" || access.role === "participant" || (access.role === "guest" && !guestCanWrite)) connectionConfig.readOnly = true;
+      if (members && access.role !== "owner" && access.role !== "editor") connectionConfig.readOnly = true;
+      policies.set(docName, policy);
       if (guest) void guests.touch(guest.id, ipHash);
       return ctx;
     },
@@ -252,12 +319,14 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     },
 
     async onLoadDocument({ document, documentName }) {
-      const row = await db.one<{ state: Buffer }>("SELECT state FROM board_docs WHERE board_id = $1", [documentName]);
+      const { boardId, members } = docInfo(documentName);
+      const row = await db.one<{ state: Buffer }>(`SELECT state FROM ${members ? "board_member_docs" : "board_docs"} WHERE board_id = $1`, [boardId]);
       if (row) Y.applyUpdate(document, new Uint8Array(row.state));
     },
 
     async afterLoadDocument({ document, documentName }) {
       guards.set(documentName, new BoardGuard(document));
+      await loadKnownReplies(docInfo(documentName).boardId).catch(() => {});
       // Changes made on the server (restore, future server-side edits) do not
       // pass through beforeSync: mirror them into the shadow right away.
       document.on("update", (update: Uint8Array, origin: unknown) => {
@@ -280,7 +349,16 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       const guard = guards.get(documentName);
       const policy = policies.get(documentName);
       if (!guard || !policy) throw new Error("board not loaded");
-      const r = guard.check(payload, context.actor, policy);
+      const { boardId, members } = docInfo(documentName);
+      const scope: ReplyScope = members ? "members" : "board";
+      const known = knownReplies.get(boardId);
+      const r = guard.check(payload, context.actor, policy, {
+        onlyReplies: members,
+        replyKnown: (w) => {
+          const k = known?.get(w.id);
+          return !!k && k.scope === scope && k.fp === replyFingerprint(w);
+        },
+      });
       stats.checkMicros.push(r.micros);
       if (stats.checkMicros.length > 10_000) stats.checkMicros.shift();
       if (!r.ok) {
@@ -296,7 +374,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       // Before someone's first change (per 10 min), keep the state as it was:
       // "revert everything X did" restores their widgets from it.
       const bKey = `${documentName}|${context.actorKey}`;
-      if (r.changes.some((c) => c.kind === "widget") && Date.now() - (baselines.get(bKey) ?? 0) > AUTO_SNAPSHOT_MS) {
+      if (!members && r.changes.some((c) => c.kind === "widget") && Date.now() - (baselines.get(bKey) ?? 0) > AUTO_SNAPSHOT_MS) {
         baselines.set(bKey, Date.now());
         const pre = Y.encodeStateAsUpdate(document);
         // stamped with the capture time: the insert may run later, after the change is logged
@@ -305,12 +383,13 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       }
       for (const c of r.changes) {
         if (c.kind !== "widget" || !c.before || c.after) continue;
+        if (members) continue;
         const m = deletedAt.get(documentName) ?? deletedAt.set(documentName, new Map()).get(documentName)!;
         m.set(c.id, Date.now());
       }
-      if (r.changes.some((c) => c.kind === "widget" && c.after?.type === "todo")) void notifyAssignees(documentName, context, r.changes).catch(() => {});
+      if (!members && r.changes.some((c) => c.kind === "widget" && c.after?.type === "todo")) void notifyAssignees(documentName, context, r.changes).catch(() => {});
       for (const c of r.changes) {
-        if (c.kind !== "widget") continue;
+        if (c.kind !== "widget" || members) continue;
         const key = `${documentName}|${context.actorKey}|${c.id}`;
         if (!pendingChanges.has(key)) pendingChanges.set(key, { board: documentName, ctx: context, widget: c.id, created: !c.before });
       }
@@ -327,18 +406,22 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       guards.get(documentName)?.shadow.destroy();
       guards.delete(documentName);
       policies.delete(documentName);
+      const b = docInfo(documentName).boardId;
+      if (!hocuspocus.documents.has(b) && !hocuspocus.documents.has(membersDocName(b))) knownReplies.delete(b);
     },
   });
 
   /** Close the matching connections on a board; their clients reconnect and are re-authorised. */
   function closeConnections(boardId: string, match: (ctx: SyncContext) => boolean = () => true) {
-    const doc = hocuspocus.documents.get(boardId);
-    if (!doc) return 0;
     let n = 0;
-    for (const conn of doc.getConnections() as Connection<SyncContext>[]) {
-      if (match(conn.context)) {
-        conn.close({ code: CLOSE_ACCESS_CHANGED, reason: "access changed" });
-        n++;
+    for (const name of [boardId, membersDocName(boardId)]) {
+      const doc = hocuspocus.documents.get(name);
+      if (!doc) continue;
+      for (const conn of doc.getConnections() as Connection<SyncContext>[]) {
+        if (match(conn.context)) {
+          conn.close({ code: CLOSE_ACCESS_CHANGED, reason: "access changed" });
+          n++;
+        }
       }
     }
     return n;
@@ -346,12 +429,13 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
 
   /** Disconnect a user from every open board (account disabled, logged out everywhere). */
   function closeUserEverywhere(userId: string) {
-    for (const name of hocuspocus.documents.keys()) closeConnections(name, (ctx) => ctx.userId === userId);
+    for (const name of hocuspocus.documents.keys()) if (!boardOfMembersDoc(name)) closeConnections(name, (ctx) => ctx.userId === userId);
   }
 
   /** Call after board settings change so the guard sees the new policy. */
   function setPolicy(boardId: string, policy: BoardPolicy) {
     if (policies.has(boardId)) policies.set(boardId, policy);
+    if (policies.has(membersDocName(boardId))) policies.set(membersDocName(boardId), policy);
   }
 
   // ---- history ----
@@ -393,10 +477,34 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
 
   /** The board's current state: the live document if open, else the stored one. */
   /** One widget as it is now (open board, else the stored state). */
-  async function readWidget(boardId: string, widgetId: string): Promise<WidgetData | undefined> {
+  async function readWidget(boardId: string, widgetId: string, opts: { members?: boolean } = {}): Promise<WidgetData | undefined> {
     const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
     const m = getWidgetsMap(doc).get(widgetId);
-    return m instanceof Y.Map ? widgetToJSON(widgetId, m) : undefined;
+    if (m instanceof Y.Map) return widgetToJSON(widgetId, m);
+    // members-only replies (D78) take reactions and votes too
+    if (opts.members === false) return undefined;
+    const md = getWidgetsMap(await membersDoc(boardId)).get(widgetId);
+    return md instanceof Y.Map ? widgetToJSON(widgetId, md) : undefined;
+  }
+
+  /** The members' document (D78) as it is now. */
+  async function membersDoc(boardId: string): Promise<Y.Doc> {
+    const live = hocuspocus.documents.get(membersDocName(boardId));
+    if (live) return live;
+    const row = await db.one<{ state: Buffer }>("SELECT state FROM board_member_docs WHERE board_id = $1", [boardId]);
+    return docFromState(row ? new Uint8Array(row.state) : Y.encodeStateAsUpdate(new Y.Doc()));
+  }
+
+  /** Change a board document on the server (replies, D74): one transaction, sent to everyone like any change. */
+  async function transactOn(boardId: string, scope: ReplyScope, fn: (doc: Y.Doc) => void) {
+    const conn = await hocuspocus.openDirectConnection(scope === "members" ? membersDocName(boardId) : boardId, {
+      member: true, actor: { role: "owner", userId: "server" }, userId: null, guestId: null, actorKey: "server", displayName: "", ipHash: "",
+    } satisfies SyncContext);
+    try {
+      await conn.transact(fn);
+    } finally {
+      await conn.disconnect();
+    }
   }
 
   /** A board meta value as it is now. */
@@ -506,7 +614,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, sweepDeleted, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, readWidget, readMeta, flushChanges, isBanned, revertActor, closeUserEverywhere };
+  return { hocuspocus, guards, stats, noteReply, membersDoc, transactOn, sweepReplies, sweepDeleted, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, readWidget, readMeta, flushChanges, isBanned, revertActor, closeUserEverywhere };
 }
 
 export type Sync = ReturnType<typeof createSync>;

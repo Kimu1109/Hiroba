@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LIMITS, WIDGET_TYPES } from "./model.ts";
 import { CALLOUT_TAILS, SHAPE_KINDS } from "./shapes.ts";
+import { replyPropsSchema, replyRefSchema } from "./replies.ts";
 
 /** plugin ids: lower-case letters, digits and hyphens */
 export const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -96,6 +97,8 @@ const propsByType = {
     elapsedMs: z.number().int().min(0).max(30 * 24 * 3600_000),
     sound: z.boolean().optional(),
   }),
+  // M11 (D74)
+  reply: replyPropsSchema,
   ink: z.object({
     points: z.array(z.number().finite()).max(LIMITS.maxInkPoints * 2),
     color: z.string().max(32),
@@ -124,6 +127,8 @@ export const widgetBaseSchema = z.object({
     .record(id, todoItemSchema)
     .refine((r) => Object.keys(r).length <= LIMITS.maxTodoItems, `項目は ${LIMITS.maxTodoItems} 個まで`)
     .optional(),
+  /** reply widgets (M11, D74) */
+  reply: replyRefSchema.optional(),
   v: z.number().int().nonnegative(),
   createdBy: id,
   createdAt: z.number(),
@@ -136,6 +141,7 @@ export function checkWidgetSchema(w: unknown): string | null {
   const base = widgetBaseSchema.safeParse(w);
   if (!base.success) return `schema: ${base.error.issues[0]?.path.join(".")} ${base.error.issues[0]?.message}`;
   if (base.data.items !== undefined && base.data.type !== "todo") return "schema: items only on checklists";
+  if ((base.data.reply !== undefined) !== (base.data.type === "reply")) return "schema: reply only on replies";
   const props = propsByType[base.data.type].safeParse(base.data.props);
   if (!props.success) return `schema: props.${props.error.issues[0]?.path.join(".")} ${props.error.issues[0]?.message}`;
   return null;

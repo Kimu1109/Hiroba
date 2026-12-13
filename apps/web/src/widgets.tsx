@@ -5,7 +5,7 @@
  * every other widget naturally.
  */
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
-import { autoFontSize, splitLinks, DASH, fillWithOpacity, shapePath, shapeTextBox, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
+import { autoFontSize, replyFill, splitLinks, DASH, fillWithOpacity, shapePath, shapeTextBox, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
@@ -15,6 +15,7 @@ import { TodoWidget } from "./components/TodoWidget.tsx";
 import { VoteWidget } from "./components/VoteWidget.tsx";
 import { TimerWidget } from "./components/TimerWidget.tsx";
 import { WidgetExtras } from "./together.tsx";
+import { ReplyBody } from "./reply-view.tsx";
 import { Ico } from "./icons.tsx";
 import { IconArrowRight, IconExternalLink, IconLayoutBoard, IconLock } from "@tabler/icons-react";
 
@@ -120,6 +121,8 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
       return <VoteWidget w={w} />;
     case "timer":
       return <TimerWidget w={w} />;
+    case "reply":
+      return <ReplyBody w={w} />;
     case "connector":
       return null; // drawn by the connector layer (connectors.tsx)
     default:
@@ -307,6 +310,8 @@ export function lodColor(w: WidgetData): string {
       return "#fbcfe8";
     case "timer":
       return "#fed7aa";
+    case "reply":
+      return replyFill(w.props.color as string | undefined);
     default:
       return (w.style.fill as string) ?? "#fde68a";
   }

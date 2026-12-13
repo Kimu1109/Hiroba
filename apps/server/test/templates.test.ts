@@ -99,7 +99,7 @@ describe("duplicates and shared templates", () => {
   it("lets the owner offer a board as a template to everyone", async () => {
     expect((await bob.req("PUT", `/api/boards/${src}/template`, { shared: true })).status).toBe(404);
     expect((await alice.req("PUT", `/api/boards/${src}/template`, { shared: true, description: "うちのチームの型" })).status).toBe(200);
-    expect((await alice.req("GET", `/api/boards/${src}/template`)).json).toEqual({ shared: true, description: "うちのチームの型" });
+    expect((await alice.req("GET", `/api/boards/${src}/template`)).json).toEqual({ shared: true, description: "うちのチームの型", includeReplies: false });
     const list = (await bob.req("GET", "/api/templates")).json.shared;
     expect(list).toEqual([{ id: src, title: "元のボード", description: "うちのチームの型", ownerName: "alice" }]);
     // bob cannot open alice's private board, but can start from its layout

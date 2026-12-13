@@ -24,12 +24,13 @@ import { cloneWidgetMap } from "@hiroba/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { atLeast, boardAccess, type BoardRow } from "../access.ts";
+import { atLeast, boardAccess, replyPolicyOf, type BoardRow } from "../access.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId } from "../ids.ts";
 import { assetDir, ingestImage } from "./assets.ts";
 import { fontsForPage } from "../static-fonts.ts";
 import { pollTallies } from "./together.ts";
+import { adoptReplies, adoptRows, dropReplies, replyImages, widgetsOf } from "../reply-copies.ts";
 
 const FORMAT = "hiroba-board";
 const VERSION = 1;
@@ -101,9 +102,15 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
    */
   async function buildArchive(board: BoardRow, o: { chat: true } | { chat: false; template: NonNullable<ArchiveManifest["template"]> }): Promise<Uint8Array> {
     const id = board.id;
-    const state = await sync.currentState(id);
+    let state = await sync.currentState(id);
     const doc = docFromState(state);
-    const hashes = new Set<string>();
+    // a template file carries replies only when its owner chose so (D74); members-only ones never
+    if (!o.chat && !board.template_replies) {
+      dropReplies(doc);
+      state = Y.encodeStateAsUpdate(doc);
+    }
+    const members = o.chat ? await sync.membersDoc(id) : null;
+    const hashes = new Set<string>([...replyImages(doc), ...(members ? replyImages(members) : [])]);
     getWidgetsMap(doc).forEach((m) => {
       if (m instanceof Y.Map && m.get("type") === "image") {
         const src = (m.get("props") as { src?: string } | undefined)?.src ?? "";
@@ -123,6 +130,8 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       ),
     );
     files["board.yjs"] = [state, { level: 6 }];
+    // members-only replies (D78), with the owner's export
+    if (members && getWidgetsMap(members).size) files["members.yjs"] = [Y.encodeStateAsUpdate(members), { level: 6 }];
     if (o.chat) {
     const chat = await db.query<{ room_id: string; author_name: string; body: string; created_at: Date }>(
       "SELECT room_id, author_name, body, created_at FROM chat_messages WHERE board_id = $1 AND deleted_at IS NULL ORDER BY created_at",
@@ -200,6 +209,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       boardId: board.id,
       home: o.home,
       layout,
+      replies: !replyPolicyOf(board).hideInPublic,
     });
     return { ...site, description, links: boardLinksOf(doc, board.id) };
   }
@@ -391,7 +401,7 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
     // unpack only the names we know, refusing oversized entries before inflating them
     const caps = (name: string): number | null => {
       if (name === "manifest.json") return 64 * 1024;
-      if (name === "board.yjs") return 64 * 1024 * 1024;
+      if (name === "board.yjs" || name === "members.yjs") return 64 * 1024 * 1024;
       if (name === "chat.json" || name === "calendar.json") return 64 * 1024 * 1024;
       if (/^images\/[0-9a-f]{64}\.(png|jpg|jpeg|gif|webp|avif|bin)$/.test(name)) return config.maxUploadMb * 1024 * 1024;
       return null;
@@ -452,6 +462,14 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       }
     }
 
+    let membersSource: Y.Doc | null = null;
+    if (entries["members.yjs"] && !template) {
+      try {
+        membersSource = docFromState(entries["members.yjs"]!);
+      } catch {
+        return fail(400, "bad_archive", "members.yjs が壊れています");
+      }
+    }
     const target = new Y.Doc();
     const tw = getWidgetsMap(target);
     const tm = getMetaMap(target);
@@ -493,6 +511,32 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
         if (!(v instanceof Y.AbstractType) && k.length <= 64) tm.set(k, structuredClone(v));
       });
     });
+    // members-only replies: replies that pass the schema, nothing else
+    const membersTarget = new Y.Doc();
+    if (membersSource) {
+      const mw = getWidgetsMap(membersTarget);
+      membersTarget.transact(() =>
+        getWidgetsMap(membersSource!).forEach((m, wid) => {
+          if (!(m instanceof Y.Map) || m.get("type") !== "reply") return void skipped++;
+          try {
+            if (checkWidgetSchema(widgetToJSON(wid, m))) return void skipped++;
+            mw.set(wid, cloneWidgetMap(m));
+          } catch {
+            skipped++;
+          }
+        }),
+      );
+    }
+    // replies come in as imported (author: name only), with their images renamed (D74)
+    const allWidgets = widgetsOf(target, membersTarget);
+    const remapHash = (h: string) => {
+      const now = remap.get(h) ?? h;
+      hashes.add(now);
+      return now;
+    };
+    const adopted = adoptReplies(target, remapHash);
+    const adoptedMembers = adoptReplies(membersTarget, remapHash);
+    for (const r of [...adopted, ...adoptedMembers]) allWidgets.set(r.id, r);
     const state = Y.encodeStateAsUpdate(target);
 
     // guest policy: known keys with the right types only (the board starts private anyway)
@@ -513,6 +557,9 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
           [boardId, template.description || manifest.template?.description || "", template.id, template.version, template.url, template.sha256],
         );
       await q.query("INSERT INTO board_docs (board_id, state, updated_at) VALUES ($1, $2, now())", [boardId, Buffer.from(state)]);
+      if (adoptedMembers.length) await q.query("INSERT INTO board_member_docs (board_id, state, updated_at) VALUES ($1, $2, now())", [boardId, Buffer.from(Y.encodeStateAsUpdate(membersTarget))]);
+      await adoptRows(q, boardId, adopted, "board", allWidgets);
+      await adoptRows(q, boardId, adoptedMembers, "members", allWidgets);
       const existing = hashes.size ? await q.query<{ hash: string }>("SELECT hash FROM assets WHERE hash = ANY($1)", [[...hashes]]) : [];
       for (const { hash } of existing) await q.query("INSERT INTO board_assets (board_id, hash) VALUES ($1, $2) ON CONFLICT DO NOTHING", [boardId, hash]);
       // chat and calendar rows only for widgets that made it in

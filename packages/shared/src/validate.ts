@@ -6,6 +6,7 @@ import { LIMITS, type GuestPolicy, type Role, type Visibility, type WidgetData }
 import { checkWidgetSchema } from "./schema.ts";
 import { changedStyleKeys, checkStyleValue } from "./style.ts";
 import { backgroundSchema } from "./background.ts";
+import { replyChangeAllowed } from "./replies.ts";
 
 export interface Actor {
   role: Role;
@@ -31,6 +32,14 @@ export interface ValidationEnv {
   now?: number;
   /** a board setting in the post-change state (meta values that are checked, M10) */
   getMeta?(key: string): unknown;
+  /**
+   * Replies (M11, D74) are written by the server. A reply a client brings back
+   * whole (undo of a delete) passes only when the server wrote exactly that
+   * reply with this id. Omitted: no reply may be created over a connection.
+   */
+  replyKnown?(w: WidgetData): boolean;
+  /** the members' document (D78): replies only, no board settings */
+  onlyReplies?: boolean;
 }
 
 /** Board settings editors may change too (the rest are the owner's, D16). */
@@ -54,9 +63,10 @@ function guestAreaOk(w: WidgetData, env: ValidationEnv): boolean {
 /** Returns null when the change is allowed, otherwise the reason. */
 export function validateChange(change: Change, env: ValidationEnv): string | null {
   const { actor, policy } = env;
-  if (actor.role === "viewer") return "viewer cannot edit";
+  if (actor.role === "viewer" || actor.role === "participant") return "viewer cannot edit";
   if (change.kind === "unknown") return `unknown root type "${change.name}"`;
   if (change.kind === "meta") {
+    if (env.onlyReplies) return "no settings in the members' document";
     if (actor.role !== "owner" && !(actor.role === "editor" && change.keys.every((k) => EDITOR_META_KEYS.has(k)))) return "only the owner can change board settings";
     // the background (D71): one of the offered colours, a known pattern, a grid in range
     if (change.keys.includes("background") && env.getMeta) {
@@ -86,6 +96,17 @@ export function validateChange(change: Change, env: ValidationEnv): string | nul
 
   const schemaErr = checkWidgetSchema(after);
   if (schemaErr) return schemaErr;
+  if (env.onlyReplies && after.type !== "reply") return "only replies in the members' document";
+  // replies (D74): created and reworded by the server only; a reply brought back whole must be one it wrote
+  if (after.type === "reply") {
+    if (!before) {
+      // brought back whole (undo, paste): as the server wrote it, so its author and times stay
+      return env.replyKnown?.(after) ? null : "replies are written by the server";
+    } else {
+      const why = replyChangeAllowed(before, after);
+      if (why) return why;
+    }
+  }
   // style (D56): every value written must be in the style table; values an older
   // board already has are left alone until someone changes them
   for (const k of changedStyleKeys(before?.style, after.style)) {

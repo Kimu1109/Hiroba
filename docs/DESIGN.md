@@ -1,6 +1,6 @@
 # Hiroba 設計書 (v2.4)
 
-> ステータス: **M10 実装済み、M11 設計中** (§3.14)。実装メモ: [M0-REPORT.md](M0-REPORT.md) / [M1-NOTES.md](M1-NOTES.md) / [M2-NOTES.md](M2-NOTES.md) / [M3-NOTES.md](M3-NOTES.md) / [M4-NOTES.md](M4-NOTES.md) / [M5-NOTES.md](M5-NOTES.md) / [M6-NOTES.md](M6-NOTES.md) / [M7-NOTES.md](M7-NOTES.md) / [M8-NOTES.md](M8-NOTES.md) / [M9-NOTES.md](M9-NOTES.md) / [M10-NOTES.md](M10-NOTES.md)。リバースプロキシの手順: [REVERSE-PROXY.md](REVERSE-PROXY.md)。
+> ステータス: **M11 実装済み** (§3.14)。実装メモ: [M0-REPORT.md](M0-REPORT.md) / [M1-NOTES.md](M1-NOTES.md) / [M2-NOTES.md](M2-NOTES.md) / [M3-NOTES.md](M3-NOTES.md) / [M4-NOTES.md](M4-NOTES.md) / [M5-NOTES.md](M5-NOTES.md) / [M6-NOTES.md](M6-NOTES.md) / [M7-NOTES.md](M7-NOTES.md) / [M8-NOTES.md](M8-NOTES.md) / [M9-NOTES.md](M9-NOTES.md) / [M10-NOTES.md](M10-NOTES.md) / [M11-NOTES.md](M11-NOTES.md)。リバースプロキシの手順: [REVERSE-PROXY.md](REVERSE-PROXY.md)。
 > 本書で「仮定」と書いた箇所は、未確認のまま置いた前提であり、変わる可能性がある。
 
 ## 0. 決定事項

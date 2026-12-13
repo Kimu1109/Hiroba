@@ -554,4 +554,67 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "0020_replies",
+    sql: `
+      -- M11 (D74〜D79): sticky-note replies, members-only threads, the participant role.
+      -- D79: roles owner / editor / participant / viewer. Today's viewers chat, comment, vote
+      -- and react, so they all become participants; the new viewer only looks.
+      ALTER TABLE board_members DROP CONSTRAINT IF EXISTS board_members_role_check;
+      ALTER TABLE board_members ADD CONSTRAINT board_members_role_check CHECK (role IN ('editor', 'participant', 'viewer'));
+      UPDATE board_members SET role = 'participant' WHERE role = 'viewer';
+      ALTER TABLE invites DROP CONSTRAINT IF EXISTS invites_role_check;
+      ALTER TABLE invites ADD CONSTRAINT invites_role_check CHECK (role IN ('editor', 'participant', 'viewer'));
+      UPDATE invites SET role = 'participant' WHERE role = 'viewer';
+      -- D75・D79
+      ALTER TABLE boards ADD COLUMN reply_policy jsonb NOT NULL DEFAULT '{"enabled": true, "hideInPublic": false, "visitorsAsParticipants": false}';
+      -- D78: the members-only document of a board ("<board>:members"), replies only
+      CREATE TABLE board_member_docs (
+        board_id   text PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+        state      bytea NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      );
+      -- who wrote which reply (the document's author fields are checked against this),
+      -- and what the server wrote (fingerprint: a reply brought back whole must match it)
+      CREATE TABLE sticky_replies (
+        id           text NOT NULL,
+        board_id     text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id    text,            -- the widget the thread hangs on (null: a note on the board)
+        to_id        text,            -- what it answers (a widget or a reply)
+        root_id      text NOT NULL,
+        scope        text NOT NULL CHECK (scope IN ('board', 'members')),
+        author_kind  text NOT NULL CHECK (author_kind IN ('user', 'guest', 'imported')),
+        author_id    text,
+        author_name  text NOT NULL,
+        ip_hash      text NOT NULL DEFAULT '',
+        fingerprint  text NOT NULL,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        edited_at    timestamptz,
+        deleted_at   timestamptz,
+        PRIMARY KEY (board_id, id)
+      );
+      CREATE INDEX sticky_replies_widget ON sticky_replies(board_id, widget_id);
+      CREATE INDEX sticky_replies_author ON sticky_replies(board_id, author_kind, author_id, created_at);
+      CREATE TABLE widget_watches (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        mode       text NOT NULL CHECK (mode IN ('watch', 'mute')),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (board_id, widget_id, user_id)
+      );
+      -- D77: comment_reads, widened to replies
+      ALTER TABLE comment_reads RENAME TO reply_reads;
+      ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+      ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check
+        CHECK (kind IN ('mention', 'reply', 'assigned', 'sticky_mention', 'sticky_parent', 'sticky_target', 'sticky_watch'));
+      -- D78: comments become members-only replies (moved by the server at start, see comment-migration.ts);
+      -- the old tables stay, read-only, for one version
+      ALTER TABLE comment_threads ADD COLUMN migrated_at timestamptz;
+      -- what a reply notification is about (the excerpt of the widget replied to)
+      ALTER TABLE notifications ADD COLUMN subject text NOT NULL DEFAULT '';
+      -- a board offered as a template: with its replies or not (D74, default not)
+      ALTER TABLE boards ADD COLUMN template_replies boolean NOT NULL DEFAULT false;
+    `,
+  },
 ];

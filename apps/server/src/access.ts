@@ -1,9 +1,13 @@
 /** Who may do what on a board. The single place that decides board roles. */
-import { DEFAULT_GUEST_POLICY, type BoardPolicy, type GuestPolicy, type Visibility } from "@hiroba/shared";
+import { DEFAULT_GUEST_POLICY, readReplyPolicy, type BoardPolicy, type GuestPolicy, type ReplyPolicy, type Visibility } from "@hiroba/shared";
 import type { Db } from "./db.ts";
 
-/** guest: someone who is not a member of a public-edit board; what they may do comes from the guest policy */
-export type BoardRole = "owner" | "editor" | "viewer" | "guest";
+/**
+ * guest: someone who is not a member of a public-edit board; what they may do comes from the guest policy.
+ * participant (M11, D79): a member who sees, chats, replies, reacts and votes; viewer: a member who only sees
+ * (and a visitor of a link / public-view / team board, who takes part like a guest, see mayParticipate).
+ */
+export type BoardRole = "owner" | "editor" | "participant" | "viewer" | "guest";
 
 export interface BoardRow {
   id: string;
@@ -52,9 +56,29 @@ export async function boardAccess(db: Db, boardId: string, userId: string | null
   }
 }
 
-export const ROLE_RANK: Record<BoardRole, number> = { viewer: 1, guest: 1, editor: 2, owner: 3 };
+export const ROLE_RANK: Record<BoardRole, number> = { viewer: 1, guest: 1, participant: 1.5, editor: 2, owner: 3 };
 export const atLeast = (role: BoardRole, min: BoardRole) => ROLE_RANK[role] >= ROLE_RANK[min];
 
 export function policyOf(board: BoardRow): BoardPolicy {
   return { visibility: board.visibility, guestPolicy: { ...DEFAULT_GUEST_POLICY, ...(board.guest_policy ?? {}) } };
+}
+
+export const replyPolicyOf = (board: BoardRow): ReplyPolicy => readReplyPolicy(board.reply_policy);
+
+export type Participation = "chat" | "vote" | "react" | "reply";
+
+/**
+ * May this person take part (chat, vote, react, reply) on the board (D79)?
+ *   members: participants and up; viewers only look
+ *   others (guests, and visitors of link / public-view / team boards): the guest
+ *   policy, or as participants when the board treats logged-in visitors so
+ * The caller still needs an identity (a login, or a guest on a public-edit board).
+ */
+export function mayParticipate(a: Access, what: Participation, loggedIn: boolean): boolean {
+  const rp = replyPolicyOf(a.board);
+  if (what === "reply" && !rp.enabled) return false;
+  if (a.member) return a.role !== "viewer";
+  if (loggedIn && rp.visitorsAsParticipants) return true;
+  const gp = policyOf(a.board).guestPolicy;
+  return { chat: gp.canChat, vote: gp.canVote, react: gp.canReact, reply: gp.canReply }[what];
 }

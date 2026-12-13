@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, errorMessage, type Board } from "../api.ts";
+import { api, errorMessage, repliesApi, type Board } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps, navigate } from "../router.ts";
 import { UserMenu } from "../components/UserMenu.tsx";
@@ -8,7 +8,7 @@ import { Ico } from "../icons.tsx";
 import { IconPlus, IconUpload } from "@tabler/icons-react";
 import { Brand } from "../components/Brand.tsx";
 
-const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者", guest: "ゲスト" } as const;
+const roleLabel = { owner: "オーナー", editor: "編集者", participant: "参加者", viewer: "閲覧者", guest: "ゲスト" } as const;
 const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
 
 export function BoardsPage() {
@@ -18,8 +18,11 @@ export function BoardsPage() {
   const [importing, setImporting] = useState(false);
   const [picking, setPicking] = useState(false);
 
+  const [unread, setUnread] = useState<Record<string, number>>({});
   useEffect(() => {
     api.boards().then((r) => setBoards(r.boards), (e) => setError(errorMessage(e)));
+    // new replies by others on each board (M11, D77)
+    repliesApi.unread().then((r) => setUnread(r.unread), () => {});
   }, []);
 
 
@@ -78,6 +81,7 @@ export function BoardsPage() {
                   <span className="board-card-meta">
                     {roleLabel[b.role]} · {visLabel[b.visibility]} · {new Date(b.updatedAt).toLocaleDateString()}
                   </span>
+                  {(unread[b.id] ?? 0) > 0 && <span className="board-card-new">新しい返信 {unread[b.id]}</span>}
                 </a>
               </li>
             ))}

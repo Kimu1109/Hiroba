@@ -64,7 +64,7 @@ export function VoteWidget({ w }: { w: WidgetData }) {
     [w.id, load],
   );
 
-  const canVote = !!board?.user || (!!board?.guest && board.guestPolicy.canVote);
+  const canVote = !!board?.canVote;
   const closed = state?.closed ?? (p.closed || (!!p.closesAt && p.closesAt <= now));
   const mine = state?.mine ?? [];
   const counts = state?.counts ?? null;
@@ -129,7 +129,7 @@ export function VoteWidget({ w }: { w: WidgetData }) {
           {p.closesAt && !closed ? ` · 締め切り ${deadline(p.closesAt)}` : ""}
           {p.anonymous ? " · 無記名" : ""}
         </p>
-        {board?.online && !canVote && !closed && <p className="small muted">{board.guest ? "このボードではゲストは投票できません" : "ログインすると投票できます"}</p>}
+        {board?.online && !canVote && !closed && <p className="small muted">{board.guest || board.user ? "このボードでは投票できません" : "ログインすると投票できます"}</p>}
         {!board?.online && <p className="small muted">投票はサーバーに接続したボードで使えます</p>}
         {error && <p className="error small">{error}</p>}
       </div>
