@@ -13,11 +13,12 @@ import { boardAccess } from "../access.ts";
 import { RateLimiter } from "../auth.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId } from "../ids.ts";
+import type { RepliesService } from "./replies.ts";
 
 const idParam = z.object({ id: z.string().min(1).max(64) });
 const actorKey = z.string().regex(/^(u|g):[\w-]{1,80}$/);
 
-export function moderationRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets: Secrets) {
+export function moderationRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets: Secrets, replies?: RepliesService) {
   const reporting = new RateLimiter(10, 60 * 60_000);
 
   /** Board owners and instance admins moderate. */
@@ -66,6 +67,9 @@ export function moderationRoutes(app: FastifyInstance, db: Db, sync: Sync, secre
     const { user } = await moderator(req, id);
     const r = await sync.revertActor(id, body.actorKey, user.id, body.since ? new Date(body.since) : undefined);
     let messages = 0;
+    // their sticky-note replies (M11) go too
+    const [k, who0] = [body.actorKey.slice(0, 1), body.actorKey.slice(2)];
+    const repliesRemoved = (await replies?.removeByAuthor(id, k === "u" ? "user" : "guest", who0, body.since ? new Date(body.since) : undefined)) ?? 0;
     if (body.deleteMessages) {
       const [kind, who] = [body.actorKey.slice(0, 1), body.actorKey.slice(2)];
       const del = await db.query<{ id: string; room_id: string }>(
@@ -76,7 +80,7 @@ export function moderationRoutes(app: FastifyInstance, db: Db, sync: Sync, secre
       del.forEach((m) => sync.broadcast(id, { type: "chat-delete", roomId: m.room_id, id: m.id }));
       messages = del.length;
     }
-    return { reverted: { ...r, messages } };
+    return { reverted: { ...r, messages, replies: repliesRemoved } };
   });
 
   // ---- bans ----

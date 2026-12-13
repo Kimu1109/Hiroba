@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { atLeast, boardAccess, policyOf, ROLE_RANK, type BoardRole, type BoardRow } from "../access.ts";
+import { atLeast, boardAccess, policyOf, replyPolicyOf, ROLE_RANK, type BoardRole, type BoardRow } from "../access.ts";
+import { replyPolicySchema } from "@hiroba/shared";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId, newToken, sha256 } from "../ids.ts";
 import type { Secrets } from "../secrets.ts";
@@ -22,11 +23,13 @@ const guestPolicy = z
     canEditOthers: z.boolean(),
     canVote: z.boolean(),
     canReact: z.boolean(),
+    canReply: z.boolean(),
   })
   .partial();
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const slug = z.string().trim().toLowerCase().regex(SLUG_RE, "英小文字・数字・ハイフン (先頭と末尾は英数字) で 64 文字まで");
-const memberRole = z.enum(["editor", "viewer"]);
+// participant (M11, D79): sees and takes part; viewer: only sees
+const memberRole = z.enum(["editor", "participant", "viewer"]);
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
 export const boardJson = (b: BoardRow, role: BoardRole, member = true) => ({
@@ -35,6 +38,10 @@ export const boardJson = (b: BoardRow, role: BoardRole, member = true) => ({
   visibility: b.visibility,
   slug: b.slug,
   guestPolicy: policyOf(b).guestPolicy,
+  /** sticky-note replies (M11, D75・D79) */
+  replyPolicy: replyPolicyOf(b),
+  /** owner or invited member (members see members-only replies, D78) */
+  member,
   publishMode: (b.publish_mode as "live" | "draft" | undefined) ?? "live",
   publishedAt: (b.published_at as Date | null | undefined) ?? null,
   /** this person sees the published version, not the live board (draft mode, not a member) */
@@ -90,10 +97,10 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     const body = parse(
-      z.object({ title: title.optional(), visibility: visibility.optional(), slug: slug.nullable().optional(), guestPolicy: guestPolicy.optional() }),
+      z.object({ title: title.optional(), visibility: visibility.optional(), slug: slug.nullable().optional(), guestPolicy: guestPolicy.optional(), replyPolicy: replyPolicySchema.partial().optional() }),
       req.body,
     );
-    const ownerOnly = body.visibility || body.slug !== undefined || body.guestPolicy;
+    const ownerOnly = body.visibility || body.slug !== undefined || body.guestPolicy || body.replyPolicy;
     const a = await access(id, user.id, ownerOnly ? "owner" : "editor");
     const nextVisibility = body.visibility ?? a.board.visibility;
     const nextSlug = body.slug !== undefined ? body.slug : a.board.slug;
@@ -105,9 +112,10 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
     let b: BoardRow | undefined;
     try {
       [b] = await db.query<BoardRow>(
-        `UPDATE boards SET title = COALESCE($2, title), visibility = $3, slug = $4, guest_policy = COALESCE($5, guest_policy), updated_at = now()
+        `UPDATE boards SET title = COALESCE($2, title), visibility = $3, slug = $4, guest_policy = COALESCE($5, guest_policy),
+                reply_policy = COALESCE($6, reply_policy), updated_at = now()
           WHERE id = $1 RETURNING *`,
-        [id, body.title ?? null, nextVisibility, nextSlug, nextPolicy ? JSON.stringify(nextPolicy) : null],
+        [id, body.title ?? null, nextVisibility, nextSlug, nextPolicy ? JSON.stringify(nextPolicy) : null, body.replyPolicy ? JSON.stringify({ ...replyPolicyOf(a.board), ...body.replyPolicy }) : null],
       );
     } catch (e) {
       if ((e as { code?: string }).code === "23505") fail(409, "slug_taken", "この URL はほかのボードで使われています");
@@ -118,6 +126,7 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
       // re-authorise everyone who only had access through the old visibility or guest policy
       sync.closeConnections(id, (ctx) => ctx.actor.role === "viewer" || ctx.actor.role === "guest");
     }
+    if (body.replyPolicy) sync.broadcast(id, { type: "board-settings" });
     return { board: boardJson(b!, a.role) };
   });
 
@@ -204,7 +213,7 @@ export function boardRoutes(app: FastifyInstance, db: Db, sync: Sync, config: Co
 
   const tokenParam = z.object({ token: z.string().min(20).max(100) });
   const findInvite = async (token: string) => {
-    const inv = await db.one<{ board_id: string; role: "editor" | "viewer"; title: string }>(
+    const inv = await db.one<{ board_id: string; role: "editor" | "participant" | "viewer"; title: string }>(
       `SELECT i.board_id, i.role, b.title FROM invites i JOIN boards b ON b.id = i.board_id
         WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND b.deleted_at IS NULL`,
       [sha256(token)],

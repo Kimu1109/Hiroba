@@ -13,7 +13,7 @@ import { z } from "zod";
 import { REACTABLE_TYPES, REACTION_EMOJIS, type WidgetData } from "@hiroba/shared";
 import type { Db, Queryable } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { atLeast, boardAccess, policyOf, type Access } from "../access.ts";
+import { atLeast, boardAccess, mayParticipate, type Access } from "../access.ts";
 import { RateLimiter } from "../auth.ts";
 import { fail, parse } from "../http.ts";
 import { newId } from "../ids.ts";
@@ -84,9 +84,8 @@ export function togetherRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets
   /** Who is voting or reacting; refuses those who may not. */
   async function participant(req: FastifyRequest, boardId: string, what: "vote" | "react"): Promise<{ a: Access; who: Who }> {
     const a = await view(req, boardId);
-    const gp = policyOf(a.board).guestPolicy;
-    if (a.role === "guest" && !(what === "vote" ? gp.canVote : gp.canReact))
-      fail(403, "forbidden", what === "vote" ? "このボードではゲストは投票できません" : "このボードではゲストはリアクションできません");
+    if (!mayParticipate(a, what, !!req.user))
+      fail(403, "forbidden", a.member ? "閲覧者は見るだけです" : what === "vote" ? "このボードではゲストは投票できません" : "このボードではゲストはリアクションできません");
     const guest = a.role === "guest" && !req.user ? req.guest : null;
     if (!req.user && !guest) fail(401, "login_required", what === "vote" ? "ログインすると投票できます" : "ログインするとリアクションできます");
     if (await sync.isBanned(boardId, { userId: req.user?.id ?? null, guestId: guest?.id ?? null, ipHash: secrets.ipHash(req.ip) })) fail(403, "banned", "このボードには書き込めません");

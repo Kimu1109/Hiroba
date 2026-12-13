@@ -46,9 +46,11 @@ export interface UnsubscribeToken {
 type PendingRow = {
   id: string;
   user_id: string;
-  kind: "mention" | "reply" | "assigned";
+  kind: "mention" | "reply" | "assigned" | "sticky_mention" | "sticky_parent" | "sticky_target" | "sticky_watch";
   board_id: string;
   thread_id: string;
+  comment_id: string;
+  subject: string;
   actor_name: string;
   excerpt: string;
   created_at: Date;
@@ -65,6 +67,11 @@ const VERB: Record<PendingRow["kind"], string> = {
   mention: "あなたをメンションしました",
   reply: "コメントに返信しました",
   assigned: "あなたを担当にしました",
+  // M11 (D77)
+  sticky_mention: "返信であなたをメンションしました",
+  sticky_parent: "あなたの返信に返信しました",
+  sticky_target: "付箋で返信しました",
+  sticky_watch: "返信しました",
 };
 
 /** The hour (0-23) of a moment in a time zone; UTC when the zone is unknown. */
@@ -172,12 +179,17 @@ ${o.blocks
   }
 
   private linkOf(n: PendingRow) {
+    if (n.kind.startsWith("sticky_")) return `${this.config.publicUrl}/b/${n.board_id}#w=${encodeURIComponent(n.thread_id)}&r=${encodeURIComponent(n.comment_id)}`;
     return `${this.config.publicUrl}/b/${n.board_id}#${n.kind === "assigned" ? "w" : "c"}=${encodeURIComponent(n.thread_id)}`;
   }
 
   /** One notification as a paragraph of a mail. */
   private block(n: PendingRow) {
-    return { text: `${n.actor_name} さんが${VERB[n.kind]}`, href: this.linkOf(n), note: n.notify_excerpt && n.excerpt ? `「${n.excerpt.slice(0, 200)}」` : undefined };
+    const text =
+      n.kind === "sticky_target" ? `${n.actor_name} さんが「${n.subject}」に付箋で返信しました`
+      : n.kind === "sticky_watch" ? `見守っている「${n.subject}」に ${n.actor_name} さんが返信しました`
+      : `${n.actor_name} さんが${VERB[n.kind]}`;
+    return { text, href: this.linkOf(n), note: n.notify_excerpt && n.excerpt ? `「${n.excerpt.slice(0, 200)}」` : undefined };
   }
 
   // ---- notifications → mails ----
@@ -191,7 +203,7 @@ ${o.blocks
 
   private pending(where: string, params: unknown[]) {
     return this.db.query<PendingRow>(
-      `SELECT n.id, n.user_id, n.kind, n.board_id, n.thread_id, n.actor_name, n.excerpt, n.created_at, b.title, u.email, u.notify_excerpt
+      `SELECT n.id, n.user_id, n.kind, n.board_id, n.thread_id, n.comment_id, n.subject, n.actor_name, n.excerpt, n.created_at, b.title, u.email, u.notify_excerpt
          FROM notifications n
          JOIN users u ON u.id = n.user_id AND u.disabled_at IS NULL AND u.email_verified_at IS NOT NULL
          JOIN boards b ON b.id = n.board_id AND b.deleted_at IS NULL

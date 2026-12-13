@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage, publishApi, type Board, type GuestPolicy, type Invite, type Member } from "../api.ts";
+import { api, errorMessage, publishApi, type Board, type GuestPolicy, type Invite, type Member, type MemberRole, type ReplyPolicy } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
 import { IconX } from "@tabler/icons-react";
 import { absUrl } from "../base.ts";
 
-const roleLabel = { owner: "オーナー", editor: "編集者", viewer: "閲覧者", guest: "ゲスト" } as const;
+const roleLabel = { owner: "オーナー", editor: "編集者", participant: "参加者", viewer: "閲覧者", guest: "ゲスト" } as const;
+const DEFAULT_REPLY_POLICY: ReplyPolicy = { enabled: true, hideInPublic: false, visitorsAsParticipants: false };
 
 const VISIBILITY: [Board["visibility"], string][] = [
   ["private", "メンバーのみ (非公開)"],
@@ -47,6 +48,18 @@ export function ShareDialog({
     onBoardChange({ ...board, guestPolicy: { ...board.guestPolicy, ...patch } });
     try {
       onBoardChange((await api.updateBoard(board.id, { guestPolicy: patch })).board);
+    } catch (err) {
+      onBoardChange(before);
+      setError(errorMessage(err));
+    }
+  };
+  const replyPolicy = board.replyPolicy ?? DEFAULT_REPLY_POLICY;
+  const setReplyPolicy = async (patch: Partial<ReplyPolicy>) => {
+    setError("");
+    const before = board;
+    onBoardChange({ ...board, replyPolicy: { ...replyPolicy, ...patch } });
+    try {
+      onBoardChange((await api.updateBoard(board.id, { replyPolicy: patch })).board);
     } catch (err) {
       onBoardChange(before);
       setError(errorMessage(err));
@@ -228,10 +241,11 @@ export function ShareDialog({
                 ["canEditOthers", "ほかの人の書き込みを動かす・消す"],
                 ["canVote", "投票する (投票・ドット投票)"],
                 ["canReact", "リアクションを付ける"],
+                ["canReply", "付箋で返信する"],
               ] as const
             ).map(([k, label]) => (
               <label key={k} className="row">
-                <input type="checkbox" checked={board.guestPolicy[k]} onChange={(e) => setPolicy({ [k]: e.target.checked })} />
+                <input type="checkbox" checked={!!board.guestPolicy[k]} onChange={(e) => setPolicy({ [k]: e.target.checked })} />
                 {label}
               </label>
             ))}
@@ -255,10 +269,36 @@ export function ShareDialog({
 
         {isOwner && (
           <section>
+            <h3>付箋の返信</h3>
+            <label className="row">
+              <input type="checkbox" checked={replyPolicy.enabled} onChange={(e) => setReplyPolicy({ enabled: e.target.checked })} />
+              このボードで返信を使う
+            </label>
+            {replyPolicy.enabled && (
+              <>
+                <label className="row">
+                  <input type="checkbox" checked={replyPolicy.visitorsAsParticipants} onChange={(e) => setReplyPolicy({ visitorsAsParticipants: e.target.checked })} />
+                  ログインした訪問者を参加者として扱う (返信・チャット・投票・リアクション)
+                </label>
+                <label className="row">
+                  <input type="checkbox" checked={replyPolicy.hideInPublic} onChange={(e) => setReplyPolicy({ hideInPublic: e.target.checked })} />
+                  公開ページと書き出しで返信を隠す
+                </label>
+                {replyPolicy.hideInPublic && board.publishMode !== "draft" && board.visibility !== "private" && (
+                  <p className="small muted">見えなくするだけです。ボードの中身は訪問者にも届くので、確実に隠すなら公開を「下書き」にしてください。</p>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {isOwner && (
+          <section>
             <h3>招待リンク</h3>
-            <p className="small muted">リンクを開いてログインした人が、メンバーとして参加します。</p>
+            <p className="small muted">リンクを開いてログインした人が、メンバーとして参加します。参加者は見るほかにチャット・返信・リアクション・投票ができ、閲覧者は見るだけです。</p>
             <div className="row">
               <button onClick={run(async () => setFresh((await api.createInvite(board.id, "editor")).invite))}>編集者として招待</button>
+              <button onClick={run(async () => setFresh((await api.createInvite(board.id, "participant")).invite))}>参加者として招待</button>
               <button onClick={run(async () => setFresh((await api.createInvite(board.id, "viewer")).invite))}>閲覧者として招待</button>
             </div>
             {fresh?.url && (
@@ -303,8 +343,9 @@ export function ShareDialog({
                   <span className="muted">オーナー</span>
                 ) : isOwner ? (
                   <span className="row">
-                    <select value={m.role} onChange={(e) => run(() => api.setMemberRole(board.id, m.id, e.target.value as "editor" | "viewer"))()}>
+                    <select value={m.role} onChange={(e) => run(() => api.setMemberRole(board.id, m.id, e.target.value as MemberRole))()}>
                       <option value="editor">編集者</option>
+                      <option value="participant">参加者</option>
                       <option value="viewer">閲覧者</option>
                     </select>
                     <button className="danger" onClick={run(() => api.removeMember(board.id, m.id))}>

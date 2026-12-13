@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { boardAccess, policyOf } from "../access.ts";
+import { boardAccess, mayParticipate } from "../access.ts";
 import { RateLimiter } from "../auth.ts";
 import { fail, parse } from "../http.ts";
 import { newId } from "../ids.ts";
@@ -49,7 +49,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets: Se
     const a = await boardAccess(db, id, req.user?.id ?? null);
     if (!a) fail(404, "not_found");
     // guests chat on public-edit boards when the owner allows it (D16); everyone else needs a login
-    if (a!.role === "guest" && !policyOf(a!.board).guestPolicy.canChat) fail(403, "forbidden", "このボードではゲストのチャットは許可されていません");
+    if (!mayParticipate(a!, "chat", !!req.user)) fail(403, "forbidden", a!.member ? "閲覧者はチャットに書き込めません" : "このボードではゲストのチャットは許可されていません");
     const guest = a!.role === "guest" && !req.user ? req.guest : null;
     if (!req.user && !guest) fail(401, "login_required", "ログインすると書き込めます");
     const who = req.user ? `u:${req.user.id}` : `g:${guest!.id}`;

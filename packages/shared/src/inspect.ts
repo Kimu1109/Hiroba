@@ -24,7 +24,7 @@ import {
   widgetToJSON,
   type WidgetData,
 } from "./model.ts";
-import { validateChange, type Actor, type BoardPolicy, type Change } from "./validate.ts";
+import { validateChange, type Actor, type BoardPolicy, type Change, type ValidationEnv } from "./validate.ts";
 
 export type CheckResult = { ok: true; changes: Change[]; micros: number } | { ok: false; reason: string; micros: number };
 
@@ -63,7 +63,7 @@ export class BoardGuard {
    * @param policy board permissions from the server's database. When omitted,
    *               they are read from the document's meta map (tests, M0).
    */
-  check(update: Uint8Array, actor: Actor, policy?: BoardPolicy): CheckResult {
+  check(update: Uint8Array, actor: Actor, policy?: BoardPolicy, extra: Pick<ValidationEnv, "replyKnown" | "onlyReplies"> = {}): CheckResult {
     const t0 = performance.now();
     const done = (r: { ok: true; changes: Change[] } | { ok: false; reason: string }): CheckResult => {
       if (!r.ok) this.resync();
@@ -104,6 +104,7 @@ export class BoardGuard {
       policy: policy ?? { visibility: readVisibility(this.real), guestPolicy: readGuestPolicy(this.real) },
       getFrame: (id: string) => readWidget(shadowWidgets, id),
       now: Date.now(),
+      ...extra,
       getMeta: (key: string) => {
         const v = getMetaMap(this.shadow).get(key);
         return v instanceof Y.AbstractType ? v.toJSON() : v;

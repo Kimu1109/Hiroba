@@ -124,48 +124,48 @@ await member.page.waitForURL(/\/b\//);
 await member.page.locator(".frame-title", { hasText: "完了" }).waitFor();
 ok("another person starts a board from the shared template");
 
-// ---- comments: pin, unread badge for someone else, reply in real time, resolve ----
+// ---- replies (M11 replaced the comments of M4): a reply hangs next to the sticky and follows it ----
 const { board: cb } = await owner.api("POST", "/api/boards", { title: "レビュー" });
-const inv = await owner.api("POST", `/api/boards/${cb.id}/invites`, { role: "viewer" });
+const inv = await owner.api("POST", `/api/boards/${cb.id}/invites`, { role: "participant" });
 await member.api("POST", `/api/invites/${inv.invite.url.split("/invite/")[1]}/accept`);
 await O.goto(`${URL}/b/${cb.id}`);
 await O.waitForSelector(".status-synced");
 await O.keyboard.press("n");
 await O.mouse.click(700, 450);
 await O.keyboard.type("見出しの案");
-await O.mouse.click(200, 800);
-await O.getByRole("button", { name: "コメント", exact: true }).click();
-await O.getByRole("button", { name: "コメントを付ける" }).click();
-await O.mouse.click(720, 440); // on the sticky
-await O.getByLabel("コメントを書く").fill("もう少し短くできますか？");
-await O.getByLabel("コメントを書く").press("Enter");
-await O.locator(".comment-pin", { hasText: "1" }).waitFor();
-ok("a comment is pinned to a sticky");
+await O.keyboard.press("Escape");
+await O.locator(".w-sticky").first().click();
+await O.keyboard.press("r");
+await O.getByLabel("本文").fill("もう少し短くできますか？");
+await O.getByLabel("本文").press("Control+Enter");
+await O.locator(".w-reply", { hasText: "もう少し短く" }).waitFor();
+ok("a reply is put next to a sticky");
 
 const M = member.page;
 await M.goto(`${URL}/b/${cb.id}`);
-await M.getByRole("button", { name: "コメント (未読 1)" }).click();
+await M.getByRole("button", { name: "返信 (新しい返信 1)" }).click();
 await M.locator(".comments-threads button", { hasText: "もう少し短く" }).click();
-await M.getByLabel("返信").fill("「案」だけにします");
-await M.getByLabel("返信").press("Enter");
-await O.locator(".comment-pin", { hasText: "2" }).waitFor();
-await shot(M, "m4-3-comments");
-ok("another member sees it as unread, replies, and the owner sees the reply at once");
+await M.locator(".w-reply", { hasText: "もう少し短く" }).hover();
+await M.getByRole("button", { name: "返信する" }).click();
+await M.getByLabel("本文").fill("「案」だけにします");
+await M.getByLabel("本文").press("Control+Enter");
+await O.locator(".w-reply", { hasText: "「案」だけ" }).waitFor();
+await shot(M, "m4-3-replies");
+ok("another member sees it as new, replies, and the owner sees the reply at once");
 
-// moving the sticky moves the pin with it
-const before = await O.locator(".comment-pin").boundingBox();
-await O.getByRole("button", { name: "コメント", exact: true }).click(); // close comments to select and drag
+// moving the sticky moves its replies with it
+const before = await O.locator(".w-reply").first().boundingBox();
+await O.mouse.click(200, 800);
 await O.mouse.move(700, 470);
 await O.mouse.down();
 await O.mouse.move(900, 470, { steps: 5 });
 await O.mouse.up();
-await O.getByRole("button", { name: "コメント", exact: true }).click();
-const after = await O.locator(".comment-pin").boundingBox();
-if (Math.abs(after.x - before.x - 200) > 8) throw new Error(`pin did not follow the sticky: ${before.x} → ${after.x}`);
-await O.locator(".comments-threads button", { hasText: "もう少し短く" }).click();
-await O.getByRole("button", { name: "解決済みにする" }).click();
-await O.locator(".comment-pin").waitFor({ state: "detached" });
-ok("the pin follows the sticky when it moves, and resolving hides it");
+const after = await O.locator(".w-reply").first().boundingBox();
+if (Math.abs(after.x - before.x - 200) > 8) throw new Error(`replies did not follow the sticky: ${before.x} → ${after.x}`);
+await O.locator(".w-reply", { hasText: "もう少し短く" }).click();
+await O.getByRole("button", { name: "解決", exact: true }).click();
+await O.locator(".w-reply").first().waitFor({ state: "detached" });
+ok("replies follow the sticky when it moves, and resolving folds them away");
 
 // ---- draft mode: visitors see the published version until the editor publishes ----
 const { board: db } = await owner.api("POST", "/api/boards", { title: "お知らせページ" });

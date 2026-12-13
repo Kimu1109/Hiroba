@@ -29,6 +29,8 @@ export interface SessionOptions {
   onClosed?(reason: string): void;
   /** The server refused to open the board (no access, or cooling down). */
   onAuthFailed?(reason: string): void;
+  /** Also open the members' document (members-only replies, M11 D78). */
+  members?: boolean;
 }
 
 export const syncUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${BASE}/sync`;
@@ -101,12 +103,37 @@ export function openSession(o: SessionOptions): Session {
     },
   });
   const store = new BoardStore(doc, o.userId);
+  // the members' document: only members may open it; it holds replies only (D78)
+  let membersDoc: Y.Doc | null = null;
+  let membersProvider: HocuspocusProvider | null = null;
+  if (o.members) {
+    membersDoc = new Y.Doc();
+    const md = membersDoc;
+    membersProvider = new HocuspocusProvider({
+      url: o.serverUrl,
+      name: `${o.board}:members`,
+      document: md,
+      token: "",
+      onSynced: () => store.attachMembers(md),
+      onAuthenticationFailed: () => store.attachMembers(null),
+      onStateless: ({ payload }) => {
+        try {
+          const m = JSON.parse(payload);
+          if (m.type === "rejected") o.onRejected(String(m.reason));
+        } catch {
+          /* ignore */
+        }
+      },
+    });
+  }
   return {
     doc,
     store,
     provider,
     onEvent,
     destroy() {
+      membersProvider?.destroy();
+      membersDoc?.destroy();
       provider.destroy();
       doc.destroy();
     },

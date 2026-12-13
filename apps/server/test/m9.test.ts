@@ -21,7 +21,7 @@ const connect = (c: Client, id = boardId) => {
   open.push(x);
   return x;
 };
-const invite = async (c: Client, role: "editor" | "viewer") => {
+const invite = async (c: Client, role: "editor" | "participant" | "viewer") => {
   const inv = await owner.req("POST", `/api/boards/${boardId}/invites`, { role });
   await c.req("POST", `/api/invites/${inv.json.invite.url.split("/invite/")[1]}/accept`);
 };
@@ -35,7 +35,7 @@ beforeAll(async () => {
   carolId = (await carol.signup("carol")).id;
   boardId = (await owner.req("POST", "/api/boards", { title: "ふりかえり" })).json.board.id;
   await invite(bob, "editor");
-  await invite(carol, "viewer");
+  await invite(carol, "participant"); // M11 (D79): today's viewers are participants
   ownerConn = connect(owner);
   await ownerConn.synced;
   const ws = getWidgetsMap(ownerConn.doc);

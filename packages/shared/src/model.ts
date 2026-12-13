@@ -10,11 +10,13 @@
  */
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
+import type { ReplyRef } from "./replies.ts";
 
-export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed", "plugin", "todo", "vote", "timer"] as const;
+export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed", "plugin", "todo", "vote", "timer", "reply"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 
-export type Role = "owner" | "editor" | "viewer" | "guest";
+/** participant (M11, D79): sees, chats, replies, reacts and votes; viewer: only sees */
+export type Role = "owner" | "editor" | "participant" | "viewer" | "guest";
 
 export type Visibility = "private" | "team" | "link" | "public-view" | "public-edit";
 
@@ -30,6 +32,8 @@ export interface GuestPolicy {
   canVote: boolean;
   /** react to widgets with an emoji (M9, D66) */
   canReact: boolean;
+  /** write sticky-note replies (M11, D75); images also need canUploadImage */
+  canReply: boolean;
 }
 
 export const DEFAULT_GUEST_POLICY: GuestPolicy = {
@@ -41,6 +45,7 @@ export const DEFAULT_GUEST_POLICY: GuestPolicy = {
   canEditOthers: false,
   canVote: true,
   canReact: true,
+  canReply: false,
 };
 
 export interface View {
@@ -83,6 +88,8 @@ export interface WidgetData {
   rich?: string;
   /** checklist items (todo widgets, D63): a Y.Map of item id → item, so items merge one by one */
   items?: Record<string, TodoItem>;
+  /** reply widgets only (M11, D74): the thread it belongs to and whether it sits in the column */
+  reply?: ReplyRef;
   v: number;
   createdBy: string;
   createdAt: number;
@@ -107,7 +114,7 @@ export interface TodoItem {
 /** The reactions anyone may add (D66): fixed, so the bar stays tidy and cannot be abused. */
 export const REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉", "🤔", "👀"] as const;
 /** Widgets that take reactions and dot votes (D66・D67). */
-export const REACTABLE_TYPES: readonly WidgetType[] = ["sticky", "text", "shape", "image", "embed", "frame"];
+export const REACTABLE_TYPES: readonly WidgetType[] = ["sticky", "text", "shape", "image", "embed", "frame", "reply"];
 
 export const LIMITS = {
   maxCoord: 1e7,

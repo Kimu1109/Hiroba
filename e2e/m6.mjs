@@ -48,35 +48,40 @@ await member.api("POST", `/api/invites/${inv.invite.url.split("/invite/")[1]}/ac
 const O = owner.page;
 await O.goto(`${URL}/b/${board.id}`);
 await O.waitForSelector(".status-synced");
-await O.getByRole("button", { name: "コメント", exact: true }).click();
-await O.getByRole("button", { name: "コメントを付ける" }).click();
+await O.keyboard.press("n");
 await O.mouse.click(700, 450);
-const box = O.getByLabel("コメントを書く");
+await O.keyboard.type("日程");
+await O.keyboard.press("Escape");
+await O.locator(".w-sticky").first().click();
+await O.keyboard.press("r");
+const box = O.getByLabel("本文");
 await box.fill("日程について @Ha");
 await O.getByRole("option", { name: "@Hanako" }).click();
 await box.press("End");
 await box.type("確認お願いします");
-await box.press("Enter");
-await O.locator(".comment-pin", { hasText: "1" }).waitFor();
+await box.press("Control+Enter");
+await O.locator(".w-reply .mention", { hasText: "@Hanako" }).waitFor();
 ok("an @mention is picked from the board's members");
 
 const M = member.page;
 await M.goto(`${URL}/boards`);
 await M.getByRole("button", { name: "通知 (未読 1)" }).click();
-await M.getByRole("menuitem", { name: /Owner さんがあなたをメンションしました/ }).click();
+await M.getByRole("menuitem", { name: /Owner さんが返信であなたをメンションしました/ }).click();
 await M.waitForURL(`**/b/${board.id}**`);
-await M.locator(".comment-card .mention", { hasText: "@Hanako" }).waitFor();
+await M.locator(".reply-note.flash .mention", { hasText: "@Hanako" }).waitFor();
 await shot(M, "m6-1-mention");
-await M.getByLabel("返信").fill("了解しました");
-await M.getByLabel("返信").press("Enter");
-ok("the mentioned person is notified, and the notification opens the thread");
+await M.locator(".w-reply").first().click();
+await M.getByRole("button", { name: "返信する" }).click();
+await M.getByLabel("本文").fill("了解しました");
+await M.getByLabel("本文").press("Control+Enter");
+ok("the mentioned person is notified, and the notification opens the reply");
 
 await O.getByRole("button", { name: "通知 (未読 1)" }).waitFor({ timeout: 40000 });
 await O.getByRole("button", { name: "通知 (未読 1)" }).click();
-await O.getByRole("menuitem", { name: /Hanako さんが返信しました/ }).waitFor();
+await O.getByRole("menuitem", { name: /Hanako さんがあなたの返信に返信しました/ }).waitFor();
 await O.getByRole("button", { name: "すべて既読にする" }).click();
 await O.getByRole("button", { name: "通知", exact: true }).waitFor();
-ok("the thread's author is told about the reply and can mark everything read");
+ok("the reply's author is told about the reply and can mark everything read");
 
 // ---- presenter view and watching together ----
 const { board: deck } = await owner.api("POST", "/api/boards/from-template", { template: "retro", title: "ふりかえり発表" });

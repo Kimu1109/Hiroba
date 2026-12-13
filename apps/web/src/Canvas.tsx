@@ -61,6 +61,10 @@ interface Props {
   boardId?: string;
   /** align moves, resizes and new widgets to the board's grid (D71); Alt held: not */
   snap?: boolean;
+  /** delete widgets (replies with replies go through the server, M11) */
+  onRemove?(ids: string[]): void;
+  /** "R": start a reply to the selected widget (M11); false: R picks the shape tool */
+  onReplyKey?(): boolean;
 }
 
 type Gesture =
@@ -919,7 +923,9 @@ export function BoardCanvas(p: Props) {
       }
       if (sel.length && editable) {
         if (e.key === "Delete" || e.key === "Backspace") {
-          store.remove(sel.filter((id) => !store.widgets.get(id)?.locked));
+          const ids = sel.filter((id) => !store.widgets.get(id)?.locked);
+          if (P.onRemove) P.onRemove(ids);
+          else store.remove(ids);
           P.setSelection(new Set());
           return;
         }
@@ -938,7 +944,10 @@ export function BoardCanvas(p: Props) {
           e.preventDefault();
           const ids = sel.map((id) => {
             const w = store.widgets.get(id)!;
-            const { id: _i, z: _z, createdAt: _c, createdBy: _b, updatedAt: _u, updatedBy: _ub, locked: _l, ...rest } = w;
+            const { id: _i, z: _z, createdAt: _c, createdBy: _b, updatedAt: _u, updatedBy: _ub, locked: _l, reply: _r, ...rest } = w;
+            // a reply copied on its own becomes a plain sticky with its text (D74)
+            if (w.type === "reply")
+              return store.create({ type: "sticky", x: w.x + 24, y: w.y + 24, w: 200, h: 200, text: String(w.props.text ?? ""), style: { fill: lodColor(w) }, props: {} });
             return store.create({ ...rest, x: w.x + 24, y: w.y + 24 });
           });
           P.setSelection(new Set(ids));
@@ -957,6 +966,7 @@ export function BoardCanvas(p: Props) {
         }
       }
       if (mod || e.altKey) return;
+      if (e.key.toLowerCase() === "r" && P.onReplyKey?.()) return void e.preventDefault();
       const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector", e: "embed", k: "todo", o: "vote", w: "timer" };
       const tool = tools[e.key.toLowerCase()];
       if (tool) P.setTool(tool);
@@ -1007,7 +1017,7 @@ export function BoardCanvas(p: Props) {
         ))}
         <ConnectorLayer store={store} version={store.version} selection={p.selection} />
         {/* handles above the arrows, whose hit areas would otherwise cover them */}
-        {single && single.type !== "connector" && p.canEdit && !p.viewMode && !single.locked && (
+        {single && single.type !== "connector" && single.type !== "reply" && p.canEdit && !p.viewMode && !single.locked && (
           <div className="handle" data-handle={single.id} style={{ transform: `translate(${single.x + single.w}px, ${single.y + single.h}px) scale(var(--iz))` }} />
         )}
         {single?.type === "connector" &&

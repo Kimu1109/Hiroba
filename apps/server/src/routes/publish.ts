@@ -11,16 +11,26 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { Sync } from "../sync.ts";
-import { atLeast, boardAccess, type BoardRow } from "../access.ts";
+import { atLeast, boardAccess, replyPolicyOf, type BoardRow } from "../access.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import type { Secrets } from "../secrets.ts";
 import { boardJson } from "./boards.ts";
+import { dropReplies } from "../reply-copies.ts";
+import { docFromState } from "@hiroba/shared";
+import * as Y from "yjs";
 
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
 export function publishRoutes(app: FastifyInstance, db: Db, sync: Sync, secrets: Secrets) {
   async function publish(boardId: string, userId: string) {
-    const state = await sync.currentState(boardId);
+    let state = await sync.currentState(boardId);
+    // replies hidden from visitors (D75): left out of the published version itself
+    const row = await db.one<BoardRow>("SELECT * FROM boards WHERE id = $1", [boardId]);
+    if (row && replyPolicyOf(row).hideInPublic) {
+      const doc = docFromState(state);
+      dropReplies(doc);
+      state = Y.encodeStateAsUpdate(doc);
+    }
     const [b] = await db.query<BoardRow>(
       "UPDATE boards SET published_state = $2, published_at = now(), published_by = $3 WHERE id = $1 RETURNING *",
       [boardId, Buffer.from(state), userId],

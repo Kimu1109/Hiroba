@@ -1,6 +1,8 @@
 /** Typed client for the Hiroba REST API. */
 import { appUrl } from "./base.ts";
-export type BoardRole = "owner" | "editor" | "viewer" | "guest";
+export type BoardRole = "owner" | "editor" | "participant" | "viewer" | "guest";
+/** roles a member can be given (M11, D79) */
+export type MemberRole = "editor" | "participant" | "viewer";
 
 /** What anonymous guests may do on a public-edit board (D16). */
 export interface GuestPolicy {
@@ -14,6 +16,15 @@ export interface GuestPolicy {
   canVote: boolean;
   /** reactions (M9) */
   canReact: boolean;
+  /** replies with sticky notes (M11, D79) */
+  canReply: boolean;
+}
+
+/** Replies on a board (M11, D75/D79); the owner sets them. */
+export interface ReplyPolicy {
+  enabled: boolean;
+  hideInPublic: boolean;
+  visitorsAsParticipants: boolean;
 }
 
 export interface Guest {
@@ -75,6 +86,9 @@ export interface Board {
   unpublishedChanges?: boolean;
   ownerId: string;
   role: BoardRole;
+  replyPolicy: ReplyPolicy;
+  /** owner or invited member: sees members-only replies (D78) */
+  member: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -88,7 +102,7 @@ export interface Member {
 
 export interface Invite {
   id: string;
-  role: "editor" | "viewer";
+  role: MemberRole;
   createdAt?: string;
   url?: string;
 }
@@ -143,7 +157,7 @@ export const api = {
   backlinks: (id: string) => call<{ boards: { id: string; title: string; path: string; public: boolean }[] }>("GET", `/api/boards/${encodeURIComponent(id)}/backlinks`),
   createBoard: (title: string) => call<{ board: Board }>("POST", "/api/boards", { title }),
   board: (id: string) => call<{ board: Board }>("GET", `/api/boards/${id}`),
-  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"]; slug?: string | null; guestPolicy?: Partial<GuestPolicy> }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
+  updateBoard: (id: string, b: { title?: string; visibility?: Board["visibility"]; slug?: string | null; guestPolicy?: Partial<GuestPolicy>; replyPolicy?: Partial<ReplyPolicy> }) => call<{ board: Board }>("PATCH", `/api/boards/${id}`, b),
   deleteBoard: (id: string) => call("DELETE", `/api/boards/${id}`),
 
   ensureGuest: () => call<{ guest: Guest }>("POST", "/api/guest"),
@@ -152,11 +166,11 @@ export const api = {
   adminSettings: () => call<{ topBoardId: string | null; allowSignup: boolean }>("GET", "/api/admin/settings"),
   setTopBoard: (topBoardId: string | null) => call<{ topBoardId: string | null }>("PUT", "/api/admin/settings", { topBoardId }),
   members: (id: string) => call<{ members: Member[] }>("GET", `/api/boards/${id}/members`),
-  setMemberRole: (id: string, userId: string, role: "editor" | "viewer") => call("PATCH", `/api/boards/${id}/members/${userId}`, { role }),
+  setMemberRole: (id: string, userId: string, role: MemberRole) => call("PATCH", `/api/boards/${id}/members/${userId}`, { role }),
   removeMember: (id: string, userId: string) => call("DELETE", `/api/boards/${id}/members/${userId}`),
 
   invites: (id: string) => call<{ invites: Invite[] }>("GET", `/api/boards/${id}/invites`),
-  createInvite: (id: string, role: "editor" | "viewer") => call<{ invite: Invite }>("POST", `/api/boards/${id}/invites`, { role }),
+  createInvite: (id: string, role: MemberRole) => call<{ invite: Invite }>("POST", `/api/boards/${id}/invites`, { role }),
   revokeInvite: (id: string, inviteId: string) => call("DELETE", `/api/boards/${id}/invites/${inviteId}`),
   invite: (token: string) => call<{ invite: { boardId: string; boardTitle: string; role: string } }>("GET", `/api/invites/${token}`),
   acceptInvite: (token: string) => call<{ boardId: string }>("POST", `/api/invites/${token}/accept`),
@@ -445,30 +459,45 @@ export const templatesApi = {
   /** a built-in template id, or the id of a board shared as a template */
   create: (template: string, title?: string) => call<{ board: Board }>("POST", "/api/boards/from-template", { template, ...(title ? { title } : {}) }),
   duplicate: (boardId: string) => call<{ board: Board }>("POST", `/api/boards/${encodeURIComponent(boardId)}/duplicate`),
-  shared: (boardId: string) => call<{ shared: boolean; description: string }>("GET", `/api/boards/${encodeURIComponent(boardId)}/template`),
-  setShared: (boardId: string, shared: boolean, description = "") => call("PUT", `/api/boards/${encodeURIComponent(boardId)}/template`, { shared, description }),
+  shared: (boardId: string) => call<{ shared: boolean; description: string; includeReplies: boolean }>("GET", `/api/boards/${encodeURIComponent(boardId)}/template`),
+  /** includeReplies: the board's replies (not members-only ones) go into boards made from it (M11) */
+  setShared: (boardId: string, shared: boolean, description = "", includeReplies = false) =>
+    call("PUT", `/api/boards/${encodeURIComponent(boardId)}/template`, { shared, description, includeReplies }),
 };
 
-export interface CommentThread {
-  id: string;
-  /** pinned to this widget (x, y are the offset from its corner), or to the point (x, y) */
-  widgetId: string | null;
-  x: number;
-  y: number;
-  resolved: boolean;
-  createdAt: string;
-  comments: { id: string; authorId: string | null; author: string; body: string; mentions?: string[]; createdAt: string }[];
-}
+// ---- replies with sticky notes (M11, D74〜D79) ----
 
-const cpath = (boardId: string, rest = "") => `/api/boards/${encodeURIComponent(boardId)}/comments${rest}`;
-export const commentsApi = {
-  list: (boardId: string) => call<{ threads: CommentThread[]; readAt: string | null }>("GET", cpath(boardId)),
-  create: (boardId: string, t: { widgetId?: string; x: number; y: number; body: string; mentions?: string[] }) => call<{ id: string }>("POST", cpath(boardId), t),
-  reply: (boardId: string, threadId: string, body: string, mentions: string[] = []) =>
-    call("POST", cpath(boardId, `/${encodeURIComponent(threadId)}/replies`), { body, mentions }),
-  resolve: (boardId: string, threadId: string, resolved: boolean) => call("PATCH", cpath(boardId, `/${encodeURIComponent(threadId)}`), { resolved }),
-  remove: (boardId: string, threadId: string, commentId: string) => call("DELETE", cpath(boardId, `/${encodeURIComponent(threadId)}/${encodeURIComponent(commentId)}`)),
-  read: (boardId: string) => call("POST", cpath(boardId, "/read")),
+export type ReplyScope = "board" | "members";
+export interface ReplyDraft {
+  /** what it answers (a widget or a reply); none: a note placed on the board */
+  to?: string;
+  scope?: ReplyScope;
+  text: string;
+  mentions: string[];
+  images: string[];
+  /** the address shown as a card; null: none */
+  link?: string | null;
+  color: string;
+  x?: number;
+  y?: number;
+}
+const rpath = (boardId: string, rest = "") => `/api/boards/${enc(boardId)}${rest}`;
+export const repliesApi = {
+  create: (boardId: string, d: ReplyDraft) => call<{ reply: { id: string; scope: ReplyScope } }>("POST", rpath(boardId, "/replies"), d),
+  update: (boardId: string, replyId: string, p: Partial<Pick<ReplyDraft, "text" | "mentions" | "images" | "link" | "color" | "x" | "y">> & { attached?: boolean }) =>
+    call("PATCH", rpath(boardId, `/replies/${enc(replyId)}`), p),
+  remove: (boardId: string, replyId: string) => call("DELETE", rpath(boardId, `/replies/${enc(replyId)}`)),
+  resolve: (boardId: string, replyId: string, resolved: boolean) => call(resolved ? "PUT" : "DELETE", rpath(boardId, `/replies/${enc(replyId)}/resolve`)),
+  image: (boardId: string, file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ image: { hash: string; width: number; height: number } }>("POST", rpath(boardId, "/reply-images"), f);
+  },
+  me: (boardId: string) => call<{ readAt: string | null; watches: Record<string, "watch" | "mute"> }>("GET", rpath(boardId, "/replies/me")),
+  read: (boardId: string) => call("PUT", rpath(boardId, "/replies/read")),
+  unread: () => call<{ unread: Record<string, number> }>("GET", "/api/replies/unread"),
+  watch: (boardId: string, widgetId: string, mode: "watch" | "mute" | null) =>
+    mode ? call("PUT", rpath(boardId, `/widgets/${enc(widgetId)}/watch`), { mode }) : call("DELETE", rpath(boardId, `/widgets/${enc(widgetId)}/watch`)),
 };
 
 export const publishApi = {
@@ -539,10 +568,15 @@ export const templateDistApi = {
 
 export interface Notification {
   id: string;
-  kind: "mention" | "reply" | "assigned";
+  kind: "assigned" | "sticky_mention" | "sticky_parent" | "sticky_target" | "sticky_watch";
   boardId: string;
   boardTitle: string;
+  /** the widget a thread hangs on, or the first reply of a note (sticky_*); the checklist (assigned) */
   threadId: string;
+  /** the reply (sticky_*) or the checklist item (assigned) */
+  itemId: string | null;
+  /** what was replied to (sticky_target / sticky_watch) */
+  subject: string | null;
   actor: string;
   excerpt: string;
   createdAt: string;

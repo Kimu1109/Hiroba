@@ -40,7 +40,7 @@ export function InvitePage({ token }: { token: string }) {
         ) : (
           <>
             <p>
-              ボード「<strong>{info.boardTitle}</strong>」に{info.role === "editor" ? "編集者" : "閲覧者"}として招待されています。
+              ボード「<strong>{info.boardTitle}</strong>」に{info.role === "editor" ? "編集者" : info.role === "participant" ? "参加者" : "閲覧者"}として招待されています。
             </p>
             {user ? (
               <button className="primary" onClick={accept} disabled={busy}>
