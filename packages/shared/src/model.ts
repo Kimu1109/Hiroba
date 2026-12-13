@@ -11,7 +11,7 @@
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
 
-export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed", "plugin"] as const;
+export const WIDGET_TYPES = ["sticky", "text", "shape", "image", "button", "frame", "ink", "connector", "chat", "calendar", "embed", "plugin", "todo", "vote", "timer"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 
 export type Role = "owner" | "editor" | "viewer" | "guest";
@@ -26,6 +26,10 @@ export interface GuestPolicy {
   /** Empty = whole board (only meaningful when canEdit). */
   editableFrameIds: string[];
   canEditOthers: boolean;
+  /** vote in polls and dot votes (M9, D64・D67) */
+  canVote: boolean;
+  /** react to widgets with an emoji (M9, D66) */
+  canReact: boolean;
 }
 
 export const DEFAULT_GUEST_POLICY: GuestPolicy = {
@@ -35,6 +39,8 @@ export const DEFAULT_GUEST_POLICY: GuestPolicy = {
   canSetDisplayName: true,
   editableFrameIds: [],
   canEditOthers: false,
+  canVote: true,
+  canReact: true,
 };
 
 export interface View {
@@ -75,12 +81,33 @@ export interface WidgetData {
   text?: string;
   /** rich text (text widgets): read-only XML view of the Y.XmlFragment */
   rich?: string;
+  /** checklist items (todo widgets, D63): a Y.Map of item id → item, so items merge one by one */
+  items?: Record<string, TodoItem>;
   v: number;
   createdBy: string;
   createdAt: number;
   updatedBy: string;
   updatedAt: number;
 }
+
+/** One checklist item (D63). */
+export interface TodoItem {
+  text: string;
+  done: boolean;
+  /** fractional index: the item's place in the list */
+  order: string;
+  /** user id of a board member */
+  assignee?: string;
+  /** "YYYY-MM-DD", a UTC date like all-day events (D26) */
+  due?: string;
+  doneBy?: string;
+  doneAt?: number;
+}
+
+/** The reactions anyone may add (D66): fixed, so the bar stays tidy and cannot be abused. */
+export const REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉", "🤔", "👀"] as const;
+/** Widgets that take reactions and dot votes (D66・D67). */
+export const REACTABLE_TYPES: readonly WidgetType[] = ["sticky", "text", "shape", "image", "embed", "frame"];
 
 export const LIMITS = {
   maxCoord: 1e7,
@@ -92,6 +119,10 @@ export const LIMITS = {
   maxWidgetsPerBoard: 20_000,
   /** JSON a plugin widget may keep in its props.data */
   maxPluginDataBytes: 32 * 1024,
+  /** items of one checklist (D63) */
+  maxTodoItems: 200,
+  /** a timer's start may be this far from the server's clock (D65) */
+  maxClockSkewMs: 5000,
   /** Members may send large updates (imports, offline catch-up). */
   maxUpdateBytesMember: 16 * 1024 * 1024,
   /** Anonymous guests are limited hard: a guest edit is a few KB at most. */
@@ -133,6 +164,10 @@ export function createWidgetMap(data: Omit<WidgetData, "id">): Y.Map<unknown> {
       if (v) para.insert(0, [new Y.XmlText(String(v))]);
       f.insert(0, [para]);
       m.set("rich", f);
+    } else if (k === "items") {
+      const items = new Y.Map<unknown>();
+      for (const [iid, item] of Object.entries((v ?? {}) as Record<string, unknown>)) items.set(iid, item);
+      m.set("items", items);
     } else if (v !== undefined) {
       m.set(k, v);
     }

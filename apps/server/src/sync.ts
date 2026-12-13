@@ -9,7 +9,7 @@
  */
 import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { BoardGuard, boardLinksOf, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
+import { BoardGuard, boardLinksOf, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, widgetToJSON, type Actor, type BoardPolicy, type Change, type WidgetData } from "@hiroba/shared";
 import { newId } from "./ids.ts";
 import type { Guests } from "./guests.ts";
 import type { Secrets } from "./secrets.ts";
@@ -120,6 +120,35 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     return !!r;
   }
 
+  // ---- M9: rows kept outside the document for widgets that may be gone ----
+  /** boards where a widget was deleted since the last store: their reactions and votes are swept then */
+  const deletedSince = new Set<string>();
+  async function sweepWidgetRows(boardId: string, doc: Y.Doc) {
+    if (!deletedSince.delete(boardId)) return;
+    const ids = [...getWidgetsMap(doc).keys()];
+    await db.query("DELETE FROM reactions WHERE board_id = $1 AND NOT (widget_id = ANY($2))", [boardId, ids]);
+    await db.query("DELETE FROM poll_votes WHERE board_id = $1 AND NOT (widget_id = ANY($2))", [boardId, ids]);
+    await db.query("DELETE FROM dot_votes v USING dot_vote_sessions s WHERE v.session_id = s.id AND s.board_id = $1 AND NOT (v.widget_id = ANY($2))", [boardId, ids]);
+  }
+
+  /** "Assigned" notifications (D63): someone else put a member in charge of a checklist item. */
+  async function notifyAssignees(boardId: string, ctx: SyncContext, changes: Change[]) {
+    for (const c of changes) {
+      if (c.kind !== "widget" || c.after?.type !== "todo") continue;
+      for (const [itemId, item] of Object.entries(c.after.items ?? {})) {
+        const was = c.before?.items?.[itemId]?.assignee;
+        if (!item.assignee || item.assignee === was || item.assignee === ctx.userId) continue;
+        const a = await boardAccess(db, boardId, item.assignee);
+        const u = a && (await db.one<{ disabled_at: Date | null }>("SELECT disabled_at FROM users WHERE id = $1", [item.assignee]));
+        if (!u || u.disabled_at) continue;
+        await db.query(
+          "INSERT INTO notifications (id, user_id, kind, board_id, thread_id, comment_id, actor_name, excerpt) VALUES ($1, $2, 'assigned', $3, $4, $5, $6, $7)",
+          [newId(), item.assignee, boardId, c.id, itemId, ctx.displayName, (item.text || String(c.after.props.title ?? "")).replace(/\s+/g, " ").slice(0, 140)],
+        );
+      }
+    }
+  }
+
   const lastAutoSnapshot = new Map<string, number>();
   // "board|actor" -> when a baseline was saved for that writer (see beforeSync)
   const baselines = new Map<string, number>();
@@ -134,6 +163,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     );
     await db.query("UPDATE boards SET updated_at = now() WHERE id = $1", [boardId]);
     await indexLinks(boardId, doc);
+    await sweepWidgetRows(boardId, doc).catch(() => {});
   }
 
   // ---- links between boards (M7, D53) ----
@@ -262,6 +292,8 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
         // labelled with whose first change it precedes: reverts use that writer's own baseline
         void saveSnapshot(documentName, pre, getWidgetsMap(document).size, context.actorKey, null, "baseline", new Date()).catch(() => {});
       }
+      if (r.changes.some((c) => c.kind === "widget" && c.before && !c.after)) deletedSince.add(documentName);
+      if (r.changes.some((c) => c.kind === "widget" && c.after?.type === "todo")) void notifyAssignees(documentName, context, r.changes).catch(() => {});
       for (const c of r.changes) {
         if (c.kind !== "widget") continue;
         const key = `${documentName}|${context.actorKey}|${c.id}`;
@@ -345,6 +377,19 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   }
 
   /** The board's current state: the live document if open, else the stored one. */
+  /** One widget as it is now (open board, else the stored state). */
+  async function readWidget(boardId: string, widgetId: string): Promise<WidgetData | undefined> {
+    const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+    const m = getWidgetsMap(doc).get(widgetId);
+    return m instanceof Y.Map ? widgetToJSON(widgetId, m) : undefined;
+  }
+
+  /** A board meta value as it is now. */
+  async function readMeta(boardId: string, key: string): Promise<unknown> {
+    const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+    return doc.getMap("meta").get(key);
+  }
+
   async function currentState(boardId: string): Promise<Uint8Array> {
     const live = hocuspocus.documents.get(boardId);
     if (live) return Y.encodeStateAsUpdate(live);
@@ -446,7 +491,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor, closeUserEverywhere };
+  return { hocuspocus, guards, stats, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, readWidget, readMeta, flushChanges, isBanned, revertActor, closeUserEverywhere };
 }
 
 export type Sync = ReturnType<typeof createSync>;

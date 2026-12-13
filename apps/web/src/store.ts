@@ -17,6 +17,7 @@ import {
   FONT_KINDS,
   type FontKind,
   type GuestPolicy,
+  type TodoItem,
   type Visibility,
   type WidgetData,
 } from "@hiroba/shared";
@@ -198,6 +199,8 @@ export class BoardStore {
       initialView: m.get("initialView") as { x: number; y: number; zoom: number } | undefined,
       /** the board's default font (M8): one of the font kinds, else the app's */
       defaultFont: (FONT_KINDS as readonly string[]).includes(m.get("defaultFont") as string) ? (m.get("defaultFont") as FontKind) : undefined,
+      /** reactions on widgets (M9, D66); on unless the owner turned them off */
+      reactions: m.get("reactions") !== false,
     };
   }
 
@@ -279,6 +282,24 @@ export class BoardStore {
       if (next.length - s - e > 0) t.insert(s, next.slice(s, next.length - e));
       m!.set("updatedBy", this.userId);
       m!.set("updatedAt", Date.now());
+    }, LOCAL_ORIGIN);
+  }
+
+  /** Add, change (item) or remove (null) one checklist item (D63): items merge one by one. */
+  setTodoItem(id: string, itemId: string, item: TodoItem | null) {
+    const m = getWidgetsMap(this.doc).get(id);
+    if (!m) return;
+    this.doc.transact(() => {
+      let items = m.get("items");
+      if (!(items instanceof Y.Map)) {
+        items = new Y.Map<unknown>();
+        m.set("items", items);
+      }
+      const map = items as Y.Map<unknown>;
+      if (item) map.set(itemId, Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined)));
+      else map.delete(itemId);
+      m.set("updatedBy", this.userId);
+      m.set("updatedAt", Date.now());
     }, LOCAL_ORIGIN);
   }
 

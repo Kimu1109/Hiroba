@@ -17,7 +17,7 @@ import { embedFrameUrl } from "./embed.ts";
 import { autoFontSize, cleanStyle, DASH, fillWithOpacity, FONT_KINDS, FONT_STACKS, PALETTE, textCss, type FontKind } from "./style.ts";
 import { CALLOUT_TAILS, SHAPE_KINDS, shapePath, shapeTextBox } from "./shapes.ts";
 import { capMarkerDefs, capMarkerId, capsOf, connectorGeometry, lineColor, type Cap } from "./connector-geometry.ts";
-import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type WidgetData } from "./model.ts";
+import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type TodoItem, type WidgetData } from "./model.ts";
 import { orderFrames } from "./outline.ts";
 
 export interface StaticEvent {
@@ -43,6 +43,25 @@ export interface StaticOptions {
   boardHref?(target: { boardId: string; widgetId?: string }): string | null;
   /** "article" (default): frames as sections one below another; "canvas": the whole board, to pan and zoom */
   layout?: "article" | "canvas";
+  /** votes per option of each poll widget (M9), given only where the poll shows its results to visitors */
+  polls?: Map<string, Record<string, number>>;
+}
+
+/** "mm:ss" or "h:mm:ss" */
+export function formatDuration(ms: number): string {
+  const t = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = t % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`;
+}
+
+/** Checklist items in their order (D63). */
+export function sortedTodoItems(items: Record<string, TodoItem> | undefined): (TodoItem & { id: string })[] {
+  return Object.entries(items ?? {})
+    .map(([id, it]) => ({ ...it, id }))
+    .sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1));
 }
 
 /** React-style CSS properties → a style attribute value (values come from the style table only). */
@@ -132,7 +151,7 @@ section{max-width:1200px;margin:16px auto 40px;padding:0 16px}section>h2{font-si
 .img{width:100%;height:100%;object-fit:contain}
 a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;padding:0 12px;text-align:center}
 .inner-frame{border:1px dashed #94a3b8;border-radius:8px;background:rgba(0,0,0,.03)}.inner-frame>span{position:absolute;top:-1.6em;left:0;font-size:13px;color:#475569}
-.live{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:10px 12px;font-size:14px;overflow:auto}.live h4{margin:0 0 6px}.live ul{margin:0;padding-left:1.2em}.muted{color:#64748b}
+.live{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:10px 12px;font-size:14px;overflow:auto}.live h4{margin:0 0 6px}.live ul{margin:0;padding-left:1.2em}.live ul.todo,.live ul.vote{list-style:none;padding:0}.todo li.done{color:#64748b;text-decoration:line-through}.vote li{position:relative;padding:2px 0}.vote .bar{display:block;height:4px;background:#0284c7;border-radius:2px}.timer .t{font-size:2.4em;font-variant-numeric:tabular-nums;text-align:center}.muted{color:#64748b}
 .card{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;display:flex;flex-direction:column;gap:4px;color:inherit;text-decoration:none}
 iframe{border:0;width:100%;height:100%;border-radius:12px}
 svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
@@ -293,6 +312,32 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
         };
         const list = evs.length ? `<ul>${evs.map((e) => `<li>${dot(e)}${esc(when(e))} ${esc(e.title)}</li>`).join("")}</ul>` : `<p class="muted">予定はありません。</p>`;
         return `<div class="w live" style="${box}"><h4>${esc(w.props.title || "カレンダー")}</h4>${list}</div>`;
+      }
+      case "todo": {
+        const items = sortedTodoItems(w.items);
+        const done = items.filter((i) => i.done).length;
+        const list = items.length
+          ? `<ul class="todo">${items.map((i) => `<li class="${i.done ? "done" : ""}"><span class="box">${i.done ? "☑" : "☐"}</span> ${esc(i.text)}${i.due ? ` <span class="muted">(${esc(i.due)})</span>` : ""}</li>`).join("")}</ul>`
+          : `<p class="muted">項目はありません。</p>`;
+        return `<div class="w live" style="${box}"><h4>${esc(w.props.title || "チェックリスト")} <span class="muted">${done}/${items.length}</span></h4>${list}</div>`;
+      }
+      case "vote": {
+        const opts = Array.isArray(w.props.options) ? (w.props.options as { id: string; label: string }[]) : [];
+        const tally = o.polls?.get(w.id);
+        const total = tally ? Object.values(tally).reduce((a, b) => a + b, 0) : 0;
+        const li = opts
+          .map((op) => {
+            const n = tally?.[op.id] ?? 0;
+            const bar = tally ? `<span class="bar" style="width:${total ? Math.round((n / total) * 100) : 0}%"></span>` : "";
+            return `<li>${esc(op.label)}${tally ? ` <span class="muted">${n} 票</span>${bar}` : ""}</li>`;
+          })
+          .join("");
+        return `<div class="w live" style="${box}"><h4>${esc(w.props.question || "投票")}</h4><ul class="vote">${li}</ul>${tally ? "" : `<p class="muted">投票は元のボードでできます。</p>`}</div>`;
+      }
+      case "timer": {
+        const label = w.props.mode === "stopwatch" ? "ストップウォッチ" : "タイマー";
+        const ms = w.props.mode === "stopwatch" ? 0 : num(w.props.durationMs, 0, 0, 24 * 3600_000);
+        return `<div class="w live timer" style="${box}"><h4>${label}</h4><div class="t">${formatDuration(ms)}</div></div>`;
       }
       case "plugin":
         return `<div class="w live" style="${box}"><h4>プラグイン</h4><p class="muted">この部品は元のボードで使えます。</p></div>`;

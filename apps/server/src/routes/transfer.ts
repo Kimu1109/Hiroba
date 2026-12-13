@@ -29,6 +29,7 @@ import { fail, parse, requireUser } from "../http.ts";
 import { newId } from "../ids.ts";
 import { assetDir, ingestImage } from "./assets.ts";
 import { fontsForPage } from "../static-fonts.ts";
+import { pollTallies } from "./together.ts";
 
 const FORMAT = "hiroba-board";
 const VERSION = 1;
@@ -191,7 +192,9 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
 
     const outline = boardOutline(doc);
     const text = outline.sections.flatMap((s) => [s.title, ...s.texts]).join(" ").replace(/\s+/g, " ").trim();
+    const polls = await pollTallies(db, board.id, [...getWidgetsMap(doc).entries()].map(([wid, m]) => widgetToJSON(wid, m)));
     const site = renderStaticSite(doc, {
+      polls,
       title: board.title,
       description: text.length > 160 ? `${text.slice(0, 157)}…` : text,
       imagePath: (src) => `images/${src.slice("/assets/".length)}.webp`,

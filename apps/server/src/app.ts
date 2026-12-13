@@ -45,6 +45,7 @@ import { linkRoutes } from "./routes/links.ts";
 import { templateCatalogRoutes } from "./routes/template-catalog.ts";
 import { brandingOf, brandingRoutes } from "./routes/branding.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
+import { togetherRoutes } from "./routes/together.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
 
@@ -154,6 +155,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   assetRoutes(app, db, config);
   historyRoutes(app, db, sync);
   chatRoutes(app, db, sync, secrets);
+  togetherRoutes(app, db, sync, secrets);
   calendarRoutes(app, db, sync, calendars);
   calendarLinkRoutes(app, db, calendars, config, sync);
   embedRoutes(app, db, config);

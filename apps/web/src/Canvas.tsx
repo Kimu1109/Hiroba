@@ -85,6 +85,14 @@ const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
   chat: { w: 340, h: 420, props: { title: "チャット" } },
   calendar: { w: 580, h: 480, props: { title: "カレンダー", view: "month" } },
   embed: { w: 480, h: 310, props: { url: "", mode: "card" } },
+  // M9 (D63〜D65)
+  todo: { w: 360, h: 320, props: { title: "チェックリスト" }, items: {} },
+  vote: {
+    w: 360,
+    h: 300,
+    props: { question: "", options: [{ id: "o1", label: "選択肢 1" }, { id: "o2", label: "選択肢 2" }], maxChoices: 1, anonymous: false, showResults: "always", closed: false },
+  },
+  timer: { w: 260, h: 260, props: { mode: "countdown", durationMs: 5 * 60_000, state: "idle", elapsedMs: 0 } },
   text: { w: 280, h: 120, style: { fontSize: 18 }, rich: "" },
   shape: { w: 160, h: 110, style: { fill: "#bfdbfe", stroke: "#334155" }, props: { shape: "rect" }, text: "" },
   frame: { w: 800, h: 500, props: { title: "新しいフレーム", showInToc: true }, style: {} },
@@ -890,7 +898,7 @@ export function BoardCanvas(p: Props) {
         }
       }
       if (mod || e.altKey) return;
-      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector", e: "embed" };
+      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector", e: "embed", k: "todo", o: "vote", w: "timer" };
       const tool = tools[e.key.toLowerCase()];
       if (tool) P.setTool(tool);
     };

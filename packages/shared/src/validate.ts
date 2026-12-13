@@ -2,7 +2,7 @@
  * Server-side write rules. Pure functions over before/after snapshots so they
  * are unit-testable without a network or a Y.Doc.
  */
-import type { GuestPolicy, Role, Visibility, WidgetData } from "./model.ts";
+import { LIMITS, type GuestPolicy, type Role, type Visibility, type WidgetData } from "./model.ts";
 import { checkWidgetSchema } from "./schema.ts";
 import { changedStyleKeys, checkStyleValue } from "./style.ts";
 
@@ -26,6 +26,8 @@ export interface ValidationEnv {
   policy: BoardPolicy;
   /** Frames in the post-change state, used for guest area checks. */
   getFrame(id: string): WidgetData | undefined;
+  /** the server's clock when the update arrived (timers, D65); omitted in tests that do not care */
+  now?: number;
 }
 
 const IMMUTABLE_KEYS = ["type", "createdBy", "createdAt"] as const;
@@ -80,6 +82,11 @@ export function validateChange(change: Change, env: ValidationEnv): string | nul
   // updatedBy may stay as it was (e.g. rich-text edits arrive as their own
   // updates), but whoever sets it must set it to themselves
   if ((!before || after.updatedBy !== before.updatedBy) && after.updatedBy !== actor.userId) return "updatedBy must be the actor";
+  // a timer's start is a time on the server's clock: a device with a wrong clock cannot set it far off (D65)
+  if (after.type === "timer" && env.now !== undefined) {
+    const start = after.props.startedAt as number | undefined;
+    if (start !== undefined && start !== before?.props.startedAt && Math.abs(start - env.now) > LIMITS.maxClockSkewMs) return "timer start is not the current time";
+  }
 
   // Create
   if (!before) {

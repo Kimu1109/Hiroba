@@ -10,6 +10,10 @@ export interface GuestPolicy {
   canSetDisplayName: boolean;
   editableFrameIds: string[];
   canEditOthers: boolean;
+  /** polls and dot votes (M9) */
+  canVote: boolean;
+  /** reactions (M9) */
+  canReact: boolean;
 }
 
 export interface Guest {
@@ -247,6 +251,56 @@ export const boardApi = {
     call<{ restored: { removed: number; replaced: number; added: number } }>("POST", `/api/boards/${enc(boardId)}/snapshots/${enc(id)}/restore`),
 };
 
+// ---- M9: polls, reactions, dot votes, the server's clock ----
+
+export interface PollState {
+  closed: boolean;
+  /** option ids I voted for */
+  mine: string[];
+  voters: number;
+  /** null while the results are hidden from me */
+  counts: Record<string, number> | null;
+  /** voters' names per option (never for a secret ballot) */
+  names: Record<string, string[]> | null;
+}
+
+export type ReactionSummary = Record<string, { key: string; name: string }[]>;
+
+export interface DotVoteState {
+  session: {
+    id: string;
+    active: boolean;
+    perPerson: number;
+    maxPerWidget: number | null;
+    hideCounts: boolean;
+    frameId: string | null;
+    startedAt: string;
+    endedAt: string | null;
+  } | null;
+  counts?: Record<string, number> | null;
+  mine?: Record<string, number>;
+  left?: number;
+  voters?: number;
+}
+
+export const togetherApi = {
+  time: () => call<{ now: number }>("GET", "/api/time"),
+  poll: (boardId: string, widgetId: string) => call<PollState>("GET", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/votes`),
+  vote: (boardId: string, widgetId: string, optionId: string) => call<PollState>("PUT", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/votes`, { optionId }),
+  unvote: (boardId: string, widgetId: string, optionId: string) => call<PollState>("DELETE", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/votes/${enc(optionId)}`),
+  prunePoll: (boardId: string, widgetId: string) => call("POST", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/prune`),
+  pollCsvUrl: (boardId: string, widgetId: string) => appUrl(`/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/export.csv`),
+  reactions: (boardId: string) => call<{ reactions: Record<string, ReactionSummary>; me: string | null }>("GET", `/api/boards/${enc(boardId)}/reactions`),
+  react: (boardId: string, widgetId: string, emoji: string, on: boolean) =>
+    call<{ widgetId: string; summary: ReactionSummary }>(on ? "PUT" : "DELETE", `/api/boards/${enc(boardId)}/reactions`, { widgetId, emoji }),
+  dotVotes: (boardId: string) => call<DotVoteState>("GET", `/api/boards/${enc(boardId)}/dot-votes`),
+  startDotVote: (boardId: string, o: { perPerson: number; maxPerWidget: number | null; hideCounts: boolean; frameId: string | null }) =>
+    call<DotVoteState>("POST", `/api/boards/${enc(boardId)}/dot-votes`, o),
+  endDotVote: (boardId: string) => call<DotVoteState>("PATCH", `/api/boards/${enc(boardId)}/dot-votes/current`, { action: "end" }),
+  clearDotVote: (boardId: string) => call<DotVoteState>("DELETE", `/api/boards/${enc(boardId)}/dot-votes/current`),
+  dot: (boardId: string, widgetId: string, add: boolean) => call<DotVoteState>(add ? "PUT" : "DELETE", `/api/boards/${enc(boardId)}/dot-votes/current/${enc(widgetId)}`),
+};
+
 export interface Actor {
   actorKey: string;
   name: string;
@@ -477,7 +531,7 @@ export const templateDistApi = {
 
 export interface Notification {
   id: string;
-  kind: "mention" | "reply";
+  kind: "mention" | "reply" | "assigned";
   boardId: string;
   boardTitle: string;
   threadId: string;

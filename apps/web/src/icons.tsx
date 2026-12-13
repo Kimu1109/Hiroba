@@ -7,6 +7,9 @@ import type { Icon as TablerIcon, IconProps } from "@tabler/icons-react";
 import {
   IconArrowUpRight,
   IconCalendar,
+  IconChartBar,
+  IconHourglass,
+  IconListCheck,
   IconWorldWww,
   IconPuzzle,
   IconClick,
@@ -48,4 +51,7 @@ export const TOOL_ICONS = {
   calendar: IconCalendar,
   embed: IconWorldWww,
   plugin: IconPuzzle,
+  todo: IconListCheck,
+  vote: IconChartBar,
+  timer: IconHourglass,
 } satisfies Record<string, IconType>;

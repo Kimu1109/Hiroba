@@ -31,6 +31,9 @@ export function ModerationDialog({
     images: string[];
     ogImage?: string;
     setOgImage(src: string | undefined): void;
+    /** reactions on widgets (M9, D66) */
+    reactions: boolean;
+    setReactions(on: boolean): void;
   };
 }) {
   const [tab, setTab] = useState<"activity" | "reports" | "bans" | "data" | "look">("activity");
@@ -228,6 +231,10 @@ export function ModerationDialog({
               </select>
             </label>
             <p className="small muted">フォントを選んでいない部品の文字がこのフォントになります。部品ごとの設定が優先されます。</p>
+            <label className="row">
+              <input type="checkbox" checked={look.reactions} onChange={(e) => look.setReactions(e.target.checked)} />
+              付箋などにリアクション (👍 など) を付けられるようにする
+            </label>
             <h3>公開ページのプレビュー画像</h3>
             <p className="small muted">SNS やチャットでリンクを貼ったときに出る画像です。選ばないときはボードの最初の画像になります。</p>
             <div className="og-picks" role="group" aria-label="プレビュー画像">

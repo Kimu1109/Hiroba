@@ -11,6 +11,10 @@ import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
 import { EmbedWidget } from "./components/EmbedWidget.tsx";
 import { PluginWidget } from "./components/PluginWidget.tsx";
+import { TodoWidget } from "./components/TodoWidget.tsx";
+import { VoteWidget } from "./components/VoteWidget.tsx";
+import { TimerWidget } from "./components/TimerWidget.tsx";
+import { WidgetExtras } from "./together.tsx";
 import { Ico } from "./icons.tsx";
 import { IconArrowRight, IconExternalLink, IconLayoutBoard, IconLock } from "@tabler/icons-react";
 
@@ -37,6 +41,7 @@ export const WidgetView = memo(function WidgetView({ w, selected, editing, onTex
   return (
     <div className={cls} style={style} data-wid={w.id}>
       <Body w={w} selected={selected} editing={editing} onTextChange={onTextChange} onEditEnd={onEditEnd} imageScale={w.type === "image" ? imageScale : 1} assetsUrl={assetsUrl} />
+      <WidgetExtras w={w} />
       {w.locked && (
         <span className="lock-badge">
           <Ico icon={IconLock} size={14} label="ロック中" />
@@ -109,6 +114,12 @@ function Body({ w, selected, editing, onTextChange, onEditEnd, imageScale, asset
       return <EmbedWidget w={w} selected={selected} />;
     case "plugin":
       return <PluginWidget w={w} selected={selected} />;
+    case "todo":
+      return <TodoWidget w={w} />;
+    case "vote":
+      return <VoteWidget w={w} />;
+    case "timer":
+      return <TimerWidget w={w} />;
     case "connector":
       return null; // drawn by the connector layer (connectors.tsx)
     default:
@@ -272,6 +283,12 @@ export function lodColor(w: WidgetData): string {
     case "embed":
     case "plugin":
       return "#e2e8f0";
+    case "todo":
+      return "#d9f99d";
+    case "vote":
+      return "#fbcfe8";
+    case "timer":
+      return "#fed7aa";
     default:
       return (w.style.fill as string) ?? "#fde68a";
   }

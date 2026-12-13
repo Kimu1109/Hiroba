@@ -54,6 +54,8 @@ function textOf(id: string, m: Y.Map<unknown>, w: WidgetData): string {
   if (w.type === "image") return String(w.props.alt ?? "");
   if (w.type === "chat" || w.type === "calendar") return String(w.props.title ?? "");
   if (w.type === "embed") return String(w.props.url ?? "");
+  if (w.type === "todo") return [String(w.props.title ?? ""), ...Object.values(w.items ?? {}).sort((a, b) => (a.order < b.order ? -1 : 1)).map((i) => i.text)].filter(Boolean).join("\n");
+  if (w.type === "vote") return [String(w.props.question ?? ""), ...((w.props.options as { label: string }[] | undefined) ?? []).map((o) => o.label)].filter(Boolean).join("\n");
   void id;
   return "";
 }

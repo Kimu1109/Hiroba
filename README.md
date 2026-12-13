@@ -4,7 +4,7 @@
 セルフホスト型の共同編集キャンバス兼サイトビルダー。
 
 - 設計書: [docs/DESIGN.md](docs/DESIGN.md)
-- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md) / [M4 (発表・型・やりとり)](docs/M4-NOTES.md) / [M5 (通知・繰り返し・プラグイン・1 コンテナ)](docs/M5-NOTES.md)
+- 実装メモ: [M0 (技術検証)](docs/M0-REPORT.md) / [M1 (MVP)](docs/M1-NOTES.md) / [M2 (整理と部品・サイト化)](docs/M2-NOTES.md) / [M3 (公開編集と連携)](docs/M3-NOTES.md) / [M4 (発表・型・やりとり)](docs/M4-NOTES.md) / [M5 (通知・繰り返し・プラグイン・1 コンテナ)](docs/M5-NOTES.md) / [M9 (チェックリスト・投票・タイマー)](docs/M9-NOTES.md)
 - ライセンス: [MIT](LICENSE)
 
 ## できること
@@ -37,6 +37,10 @@
 - **見た目のカスタマイズ**: 8 色 + 白・灰・黒の塗りと文字色、文字の大きさ (自動も)・太字・斜体・揃え、5 つのフォント (ゴシック・明朝・丸ゴシック・手書き風・等幅、サーバーに同梱)、18 種類の図形と枠線、矢印の形 (直線・折れ線・曲線)・線種・両端の形・ラベル。書式のコピー・貼り付け (Ctrl+Alt+C / V)
 - **カレンダーの追加機能**: 祝日などの iCal (.ics) の URL を読み取り専用で表示、.ics ファイルの読み込み、予定の色分け
 - **サイトのブランド**: サイト名・ロゴ・アクセント色・favicon、公開ページのヘッダー・フッター、ページごとのリンクプレビュー画像
+- **チェックリスト**: 項目の完了・並べ替え、担当者 (担当になった人に通知) と期限。付箋をまとめてチェックリストにできる
+- **投票**: 選択肢から 1 つ (または複数) 選ぶ。記名・無記名、結果を見せる時期、締め切り、CSV 書き出し。公開ボードではゲストも 1 人 1 票
+- **タイマー**: カウントダウンとストップウォッチ。全員の画面で同じ残り時間
+- **リアクションとドット投票**: 付箋などに 👍 🎉 などを付ける。ドット投票で持ち点を配り、多い順に話し合う
 
 ## 自分のサーバーで動かす (Docker Compose)
 
@@ -140,7 +144,7 @@ http://localhost:5173 を開きます (API と同期は http://localhost:3000 �
 | `npm test` | 単体・結合テスト。PostgreSQL を使い、テストごとに一時データベースを作って消します (接続先は `TEST_DATABASE_URL`、既定は `postgres://hiroba:hiroba@127.0.0.1:5432/hiroba`。データベース作成権限が必要)。`TEST_DB=pglite npm test` なら PostgreSQL なしで、組み込みデータベースで同じテストを実行 |
 | `npm run typecheck` | 型チェック |
 | `npm start` | ビルドしてから、本番と同じ 1 プロセス構成で起動 |
-| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2〜M5 の確認は `node e2e/m2.mjs` 〜 `node e2e/m5.mjs` |
+| `npm run e2e -- --url http://localhost:3000` | ブラウザでの通し確認。空のデータベースで起動したサーバーに対して実行 (要 Playwright)。M2〜M9 の確認は `node e2e/m2.mjs` 〜 `node e2e/m9.mjs` |
 | `node bench/render-bench.mjs` / `npx tsx bench/sync-bench.ts` | 描画・同期のベンチマーク |
 
 構成:

@@ -465,4 +465,54 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE calendar_events ADD COLUMN color text;
     `,
   },
+  {
+    id: "0018_together",
+    sql: `
+      -- M9 (D63〜D67): votes, reactions and dot votes live here, never in the board document
+      CREATE TABLE poll_votes (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        option_id  text NOT NULL,
+        voter_kind text NOT NULL CHECK (voter_kind IN ('user', 'guest')),
+        voter_id   text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (widget_id, voter_kind, voter_id, option_id)
+      );
+      CREATE INDEX poll_votes_board ON poll_votes(board_id, widget_id);
+      CREATE TABLE reactions (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        emoji      text NOT NULL,
+        actor_kind text NOT NULL CHECK (actor_kind IN ('user', 'guest')),
+        actor_id   text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (widget_id, emoji, actor_kind, actor_id)
+      );
+      CREATE INDEX reactions_board ON reactions(board_id);
+      CREATE TABLE dot_vote_sessions (
+        id             text PRIMARY KEY,
+        board_id       text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        started_by     text REFERENCES users(id) ON DELETE SET NULL,
+        per_person     integer NOT NULL CHECK (per_person BETWEEN 1 AND 20),
+        max_per_widget integer CHECK (max_per_widget IS NULL OR max_per_widget >= 1),
+        hide_counts    boolean NOT NULL DEFAULT false,
+        frame_id       text,
+        started_at     timestamptz NOT NULL DEFAULT now(),
+        ended_at       timestamptz,
+        cleared_at     timestamptz
+      );
+      CREATE INDEX dot_vote_sessions_board ON dot_vote_sessions(board_id, started_at DESC);
+      CREATE TABLE dot_votes (
+        session_id text NOT NULL REFERENCES dot_vote_sessions(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        actor_kind text NOT NULL CHECK (actor_kind IN ('user', 'guest')),
+        actor_id   text NOT NULL,
+        points     integer NOT NULL CHECK (points >= 1),
+        PRIMARY KEY (session_id, widget_id, actor_kind, actor_id)
+      );
+      -- checklist items assigned to someone (D63)
+      ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+      ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN ('mention', 'reply', 'assigned'));
+    `,
+  },
 ];

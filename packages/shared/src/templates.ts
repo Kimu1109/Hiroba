@@ -86,6 +86,14 @@ class Builder {
   text(blocks: Block[], x: number, y: number, w: number, h: number, fontSize = 18) {
     return this.add({ type: "text", x, y, w, h, style: { fontSize }, blocks });
   }
+  todo(title: string, texts: string[], x: number, y: number, w = 420, h = 320) {
+    let order: string | undefined;
+    const items = Object.fromEntries(texts.map((text, i) => [`i${i}`, { text, done: false, order: (order = zBetween(order, undefined)) }]));
+    return this.add({ type: "todo", x, y, w, h, props: { title }, items });
+  }
+  timer(minutes: number, x: number, y: number) {
+    return this.add({ type: "timer", x, y, w: 260, h: 220, props: { mode: "countdown", durationMs: minutes * 60_000, state: "idle", elapsedMs: 0 } });
+  }
   button(label: string, x: number, y: number, widgetId: string, w = 180) {
     return this.add({ type: "button", x, y, w, h: 48, props: { label, action: { kind: "jumpToWidget", widgetId } } });
   }
@@ -113,9 +121,21 @@ const TEMPLATES: (TemplateInfo & { build(b: Builder): void })[] = [
   {
     id: "retro",
     name: "ふりかえり (KPT)",
-    description: "Keep・Problem・Try の 3 つの枠で、チームのふりかえりを進める",
+    description: "Keep・Problem・Try の 3 つの枠と、時間を区切るタイマー・決まったことのチェックリスト",
     build(b) {
-      b.text([{ h: 1, text: "ふりかえり" }, { p: "日付:    参加者:" }], 0, -160, 900, 110, 18);
+      b.text(
+        [
+          { h: 1, text: "ふりかえり" },
+          { p: "日付:    参加者:" },
+          { p: "進め方: タイマーで 5 分ずつ付箋を書き、上の「ドット投票」で話す付箋を選び、決まったことを右のチェックリストに書いて担当を付けます。" },
+        ],
+        0,
+        -220,
+        1180,
+        170,
+        18,
+      );
+      b.timer(5, 1300, -220);
       const cols: [string, string, string][] = [
         ["Keep (続けること)", "#bbf7d0", "うまくいったこと"],
         ["Problem (困ったこと)", "#fecaca", "うまくいかなかったこと"],
@@ -125,12 +145,13 @@ const TEMPLATES: (TemplateInfo & { build(b: Builder): void })[] = [
         b.frame(title, i * 520, 0, 480, 600, i);
         b.sticky(hint, i * 520 + 30, 40, fill, 200, 120);
       });
+      b.todo("決まったこと・次にやること", [""], 1580, 0, 420, 600);
     },
   },
   {
     id: "minutes",
     name: "議事録",
-    description: "議題・決まったこと・宿題の見出し付きのメモと、話し合い用のチャット",
+    description: "議題のメモ、決まったこと・宿題のチェックリスト (担当と期限)、話し合い用のチャット",
     build(b) {
       b.frame("議事録", 0, 0, 760, 900, 0);
       b.text(
@@ -139,17 +160,14 @@ const TEMPLATES: (TemplateInfo & { build(b: Builder): void })[] = [
           { p: "日時:    場所:    参加者:" },
           { h: 2, text: "議題" },
           { ul: ["", ""] },
-          { h: 2, text: "決まったこと" },
-          { ul: [""] },
-          { h: 2, text: "宿題 (誰が・いつまでに)" },
-          { ul: [""] },
         ],
         40,
         40,
         680,
-        800,
+        360,
         16,
       );
+      b.todo("決まったこと・宿題 (担当と期限を付ける)", [""], 40, 440, 680, 420);
       b.add({ type: "chat", x: 820, y: 0, w: 360, h: 500, props: { title: "会議中のメモ・質問" } });
     },
   },

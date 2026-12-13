@@ -103,6 +103,7 @@ export class BoardGuard {
       actor,
       policy: policy ?? { visibility: readVisibility(this.real), guestPolicy: readGuestPolicy(this.real) },
       getFrame: (id: string) => readWidget(shadowWidgets, id),
+      now: Date.now(),
     };
     for (const c of changes) {
       if (c.kind === "widget") {
@@ -112,6 +113,11 @@ export class BoardGuard {
           return done({ ok: false, reason: "text must be Y.Text" });
         if (raw instanceof Y.Map && raw.has("rich") && !(raw.get("rich") instanceof Y.XmlFragment))
           return done({ ok: false, reason: "rich must be Y.XmlFragment" });
+        if (raw instanceof Y.Map && raw.has("items")) {
+          const items = raw.get("items");
+          if (!(items instanceof Y.Map)) return done({ ok: false, reason: "items must be Y.Map" });
+          for (const v of items.values()) if (v instanceof Y.AbstractType || !v || typeof v !== "object") return done({ ok: false, reason: "items hold plain objects" });
+        }
         c.before = readWidget(getWidgetsMap(this.real), c.id);
         c.after = readWidget(shadowWidgets, c.id);
       }

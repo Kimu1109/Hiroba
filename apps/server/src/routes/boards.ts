@@ -20,6 +20,8 @@ const guestPolicy = z
     canSetDisplayName: z.boolean(),
     editableFrameIds: z.array(z.string().min(1).max(64)).max(50),
     canEditOthers: z.boolean(),
+    canVote: z.boolean(),
+    canReact: z.boolean(),
   })
   .partial();
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
