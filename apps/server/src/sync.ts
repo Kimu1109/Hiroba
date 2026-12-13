@@ -122,13 +122,25 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
 
   // ---- M9: rows kept outside the document for widgets that may be gone ----
   /** boards where a widget was deleted since the last store: their reactions and votes are swept then */
-  const deletedSince = new Set<string>();
-  async function sweepWidgetRows(boardId: string, doc: Y.Doc) {
-    if (!deletedSince.delete(boardId)) return;
-    const ids = [...getWidgetsMap(doc).keys()];
-    await db.query("DELETE FROM reactions WHERE board_id = $1 AND NOT (widget_id = ANY($2))", [boardId, ids]);
-    await db.query("DELETE FROM poll_votes WHERE board_id = $1 AND NOT (widget_id = ANY($2))", [boardId, ids]);
-    await db.query("DELETE FROM dot_votes v USING dot_vote_sessions s WHERE v.session_id = s.id AND s.board_id = $1 AND NOT (v.widget_id = ANY($2))", [boardId, ids]);
+  // widgets deleted, per board, with when (D73): their reactions, votes and dots stay for 10 minutes,
+  // so undo or a restore within that time brings everything back
+  const deletedAt = new Map<string, Map<string, number>>();
+  /** Delete the rows of widgets that have stayed deleted for `graceMs`. */
+  async function sweepDeleted(graceMs = 10 * 60_000) {
+    const now = Date.now();
+    for (const [boardId, widgets] of deletedAt) {
+      const due = [...widgets].filter(([, t]) => now - t >= graceMs).map(([id]) => id);
+      if (!due.length) continue;
+      const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+      const live = getWidgetsMap(doc);
+      const gone = due.filter((id) => !live.has(id));
+      for (const id of due) widgets.delete(id);
+      if (!widgets.size) deletedAt.delete(boardId);
+      if (!gone.length) continue;
+      await db.query("DELETE FROM reactions WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, gone]);
+      await db.query("DELETE FROM poll_votes WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, gone]);
+      await db.query("DELETE FROM dot_votes v USING dot_vote_sessions s WHERE v.session_id = s.id AND s.board_id = $1 AND v.widget_id = ANY($2)", [boardId, gone]);
+    }
   }
 
   /** "Assigned" notifications (D63): someone else put a member in charge of a checklist item. */
@@ -163,7 +175,6 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     );
     await db.query("UPDATE boards SET updated_at = now() WHERE id = $1", [boardId]);
     await indexLinks(boardId, doc);
-    await sweepWidgetRows(boardId, doc).catch(() => {});
   }
 
   // ---- links between boards (M7, D53) ----
@@ -292,7 +303,11 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
         // labelled with whose first change it precedes: reverts use that writer's own baseline
         void saveSnapshot(documentName, pre, getWidgetsMap(document).size, context.actorKey, null, "baseline", new Date()).catch(() => {});
       }
-      if (r.changes.some((c) => c.kind === "widget" && c.before && !c.after)) deletedSince.add(documentName);
+      for (const c of r.changes) {
+        if (c.kind !== "widget" || !c.before || c.after) continue;
+        const m = deletedAt.get(documentName) ?? deletedAt.set(documentName, new Map()).get(documentName)!;
+        m.set(c.id, Date.now());
+      }
       if (r.changes.some((c) => c.kind === "widget" && c.after?.type === "todo")) void notifyAssignees(documentName, context, r.changes).catch(() => {});
       for (const c of r.changes) {
         if (c.kind !== "widget") continue;
@@ -491,7 +506,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, readWidget, readMeta, flushChanges, isBanned, revertActor, closeUserEverywhere };
+  return { hocuspocus, guards, stats, sweepDeleted, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, readWidget, readMeta, flushChanges, isBanned, revertActor, closeUserEverywhere };
 }
 
 export type Sync = ReturnType<typeof createSync>;

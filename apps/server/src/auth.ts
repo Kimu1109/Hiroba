@@ -15,6 +15,10 @@ export interface User {
   email: string;
   displayName: string;
   isAdmin: boolean;
+  /** the screen's colours (D72) */
+  theme?: "system" | "light" | "dark";
+  /** the address is confirmed (D68) */
+  emailVerified?: boolean;
 }
 
 interface UserRow {
@@ -26,7 +30,14 @@ interface UserRow {
   [k: string]: unknown;
 }
 
-const toUser = (r: UserRow): User => ({ id: r.id, email: r.email, displayName: r.display_name, isAdmin: r.is_admin });
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  email: r.email,
+  displayName: r.display_name,
+  isAdmin: r.is_admin,
+  theme: (r.theme as User["theme"]) ?? "system",
+  emailVerified: !!r.email_verified_at,
+});
 
 // Argon2id, m=19MiB t=2 p=1 (OWASP Password Storage Cheat Sheet)
 const ARGON = { algorithm: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 } as const;

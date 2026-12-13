@@ -19,7 +19,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { z } from "zod";
-import { boardLinksOf, boardOutline, cleanStyle, renderStaticSite, type StaticEvent, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
+import { boardLinksOf, boardOutline, cleanStyle, renderSiteIndex, renderStaticSite, type StaticEvent, type StaticFont, checkWidgetSchema, DEFAULT_GUEST_POLICY, docFromState, type GuestPolicy, getMetaMap, getWidgetsMap, LIMITS, widgetToJSON } from "@hiroba/shared";
 import { cloneWidgetMap } from "@hiroba/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
@@ -35,6 +35,8 @@ const FORMAT = "hiroba-board";
 const VERSION = 1;
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif" };
 const ASSET_SRC = /^\/assets\/([0-9a-f]{64})$/;
+/** boards in one static site (D70) */
+const SITE_MAX_BOARDS = 50;
 
 const manifestSchema = z.object({
   format: z.literal(FORMAT),
@@ -149,60 +151,98 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
   }
 
   // ---- static site (M4): one HTML page + images, to host anywhere ----
-  app.get("/api/boards/:id/static", async (req, reply) => {
-    const user = requireUser(req);
-    const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
-    // article: frames one below another (M4); canvas: the whole board to pan and zoom (M7)
-    const { layout } = parse(z.object({ layout: z.enum(["article", "canvas"]).default("article") }), req.query);
-    const a = await boardAccess(db, id, user.id);
-    if (!a) fail(404, "not_found");
-    if (!a!.member || !atLeast(a!.role, "editor")) fail(403, "forbidden", "静的サイトを書き出せるのは編集者とオーナーです");
-    const board = a!.board as BoardRow;
-    // a page in draft mode exports what visitors see: the published version
-    const state = board.publish_mode === "draft" && board.published_state ? (board.published_state as Buffer) : await sync.currentState(id);
-    const doc = docFromState(state);
 
+  /** What visitors of a board's public page see: the published version in draft mode. */
+  const visitorState = async (board: BoardRow) =>
+    board.publish_mode === "draft" && board.published_state ? (board.published_state as Buffer) : await sync.currentState(board.id);
+
+  /** The public pages of some boards: id → slug. */
+  async function publicSlugs(ids: string[]) {
+    if (!ids.length) return new Map<string, string>();
+    const rows = await db.query<{ id: string; slug: string }>(
+      "SELECT id, slug FROM boards WHERE id = ANY($1) AND deleted_at IS NULL AND slug IS NOT NULL AND visibility IN ('public-view', 'public-edit')",
+      [ids],
+    );
+    return new Map(rows.map((r) => [r.id, r.slug]));
+  }
+
+  /** One board as a static page. */
+  async function renderBoardPage(
+    board: BoardRow,
+    layout: "article" | "canvas",
+    o: { boardHref: (t: { boardId: string; widgetId?: string }) => string | null; imagePath: (hash: string) => string; home?: { href: string; name: string } },
+  ) {
+    const doc = docFromState(await visitorState(board));
     // upcoming events (90 days), shown as visitors would see them
     const rows = await db.query<{ calendar_id: string; title: string; starts_at: Date; ends_at: Date; all_day: boolean; privacy_mode: string | null; color: string | null }>(
       `SELECT e.calendar_id, e.title, e.starts_at, e.ends_at, e.all_day, l.privacy_mode, COALESCE(e.color, l.color) AS color FROM calendar_events e LEFT JOIN calendar_links l ON l.id = e.link_id
         WHERE e.board_id = $1 AND e.deleted_at IS NULL AND e.ends_at > now() AND e.starts_at < now() + interval '90 days' ORDER BY e.starts_at LIMIT 500`,
-      [id],
+      [board.id],
     );
     const events = new Map<string, StaticEvent[]>();
     for (const r of rows) {
       const list = events.get(r.calendar_id) ?? events.set(r.calendar_id, []).get(r.calendar_id)!;
       if (list.length < 30) list.push({ title: r.privacy_mode === "busy" ? "予定あり" : r.title, startsAt: r.starts_at, endsAt: r.ends_at, allDay: r.all_day, color: r.color });
     }
-
-    // buttons to other boards link to those boards' public pages (others are left without a link)
-    const linked = boardLinksOf(doc, id);
-    const publicPages = new Map(
-      (linked.length
-        ? await db.query<{ id: string; slug: string }>(
-            "SELECT id, slug FROM boards WHERE id = ANY($1) AND deleted_at IS NULL AND slug IS NOT NULL AND visibility IN ('public-view', 'public-edit')",
-            [linked],
-          )
-        : []
-      ).map((r) => [r.id, r.slug]),
-    );
-    const boardHref = (t: { boardId: string; widgetId?: string }) => {
-      const slug = publicPages.get(t.boardId);
-      return slug ? `${config.publicUrl}/s/${slug}${t.widgetId ? `#w=${encodeURIComponent(t.widgetId)}` : ""}` : null;
-    };
-
     const outline = boardOutline(doc);
     const text = outline.sections.flatMap((s) => [s.title, ...s.texts]).join(" ").replace(/\s+/g, " ").trim();
     const polls = await pollTallies(db, board.id, [...getWidgetsMap(doc).entries()].map(([wid, m]) => widgetToJSON(wid, m)));
+    const description = text.length > 160 ? `${text.slice(0, 157)}…` : text;
     const site = renderStaticSite(doc, {
       polls,
       title: board.title,
-      description: text.length > 160 ? `${text.slice(0, 157)}…` : text,
-      imagePath: (src) => `images/${src.slice("/assets/".length)}.webp`,
+      description,
+      imagePath: (src) => o.imagePath(src.slice("/assets/".length)),
       events,
       embedHosts: config.embedHosts,
       generatedAt: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
-      boardHref,
+      boardHref: o.boardHref,
+      boardId: board.id,
+      home: o.home,
       layout,
+    });
+    return { ...site, description, links: boardLinksOf(doc, board.id) };
+  }
+
+  /** Copy a page's images (the 1024px versions) into the zip under `dir`. */
+  async function addImages(files: Zippable, srcs: Iterable<string>, dir: string) {
+    for (const src of srcs) {
+      const hash = src.slice("/assets/".length);
+      if (files[`${dir}${hash}.webp`]) continue;
+      const buf = await readFile(join(assetDir(config, hash), "1024.webp")).catch(() => null);
+      if (buf) files[`${dir}${hash}.webp`] = [buf, { level: 0 }];
+    }
+  }
+
+  const zipName = (title: string, suffix: string) => `${title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "site"}-${suffix}.zip`;
+  const sendZip = (reply: import("fastify").FastifyReply, files: Zippable, name: string) =>
+    reply
+      .header("Content-Type", "application/zip")
+      .header("Content-Disposition", `attachment; filename="site.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .send(Buffer.from(zipSync(files)));
+
+  async function editableBoard(req: import("fastify").FastifyRequest, id: string) {
+    const user = requireUser(req);
+    const a = await boardAccess(db, id, user.id);
+    if (!a) fail(404, "not_found");
+    if (!a!.member || !atLeast(a!.role, "editor")) fail(403, "forbidden", "静的サイトを書き出せるのは編集者とオーナーです");
+    return { user, board: a!.board as BoardRow };
+  }
+
+  app.get("/api/boards/:id/static", async (req, reply) => {
+    const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
+    // article: frames one below another (M4); canvas: the whole board to pan and zoom (M7)
+    const { layout } = parse(z.object({ layout: z.enum(["article", "canvas"]).default("article") }), req.query);
+    const { board } = await editableBoard(req, id);
+    // buttons and text links to other boards link to those boards' public pages (others are left without a link)
+    const doc = docFromState(await visitorState(board));
+    const publicPages = await publicSlugs(boardLinksOf(doc, id));
+    const site = await renderBoardPage(board, layout, {
+      boardHref: (t) => {
+        const slug = publicPages.get(t.boardId);
+        return slug ? `${config.publicUrl}/s/${slug}${t.widgetId ? `#w=${encodeURIComponent(t.widgetId)}` : ""}` : null;
+      },
+      imagePath: (hash) => `images/${hash}.webp`,
     });
     // the fonts the page uses, only the slices with characters on the page (D58)
     const fonts = await fontsForPage(config.webDist, site.html, site.fonts);
@@ -212,16 +252,120 @@ export function transferRoutes(app: FastifyInstance, db: Db, sync: Sync, config:
       files["fonts/fonts.css"] = strToU8(fonts.css);
       for (const [name, buf] of fonts.files) files[`fonts/${name}`] = [buf, { level: 0 }];
     }
-    for (const src of site.images) {
-      const hash = src.slice("/assets/".length);
-      const buf = await readFile(join(assetDir(config, hash), "1024.webp")).catch(() => null);
-      if (buf) files[`images/${hash}.webp`] = [buf, { level: 0 }];
+    await addImages(files, site.images, "images/");
+    return sendZip(reply, files, zipName(board.title, layout === "canvas" ? "canvas" : "site"));
+  });
+
+  // ---- a site of several boards (M10, D70) ----
+
+  /**
+   * The boards a site starting here may hold: every board reachable through links (buttons and text links),
+   * nearest first, with whether it can go in (it has a public page and the exporter may open it).
+   */
+  async function siteCandidates(startId: string, userId: string) {
+    const out: { id: string; title: string; slug: string | null; depth: number; ok: boolean; reason?: "not_public" | "no_access" }[] = [];
+    const seen = new Set<string>([startId]);
+    let frontier = [startId];
+    for (let depth = 0; frontier.length && out.length < 200; depth++) {
+      const next: string[] = [];
+      for (const id of frontier) {
+        const a = await boardAccess(db, id, userId);
+        const b = a?.board as BoardRow | undefined;
+        if (!a || !b) {
+          if (id !== startId) out.push({ id, title: "", slug: null, depth, ok: false, reason: "no_access" });
+          continue;
+        }
+        const isPublic = (b.visibility === "public-view" || b.visibility === "public-edit") && !!b.slug;
+        if (id === startId) out.push({ id, title: b.title, slug: b.slug ?? null, depth, ok: true });
+        else out.push({ id, title: b.title, slug: b.slug ?? null, depth, ok: isPublic, ...(isPublic ? {} : { reason: "not_public" as const }) });
+        // only boards in the site lead further (a private board's links are not followed)
+        if (id !== startId && !isPublic) continue;
+        const links = await db.query<{ to_board_id: string }>(
+          "SELECT l.to_board_id FROM board_links l JOIN boards t ON t.id = l.to_board_id AND t.deleted_at IS NULL WHERE l.from_board_id = $1 ORDER BY t.title",
+          [id],
+        );
+        for (const l of links) if (!seen.has(l.to_board_id)) seen.add(l.to_board_id) && next.push(l.to_board_id);
+      }
+      frontier = next;
     }
-    const name = `${board.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 80) || "site"}-${layout === "canvas" ? "canvas" : "site"}.zip`;
-    return reply
-      .header("Content-Type", "application/zip")
-      .header("Content-Disposition", `attachment; filename="site.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
-      .send(Buffer.from(zipSync(files)));
+    return out;
+  }
+
+  app.get("/api/boards/:id/site-boards", async (req) => {
+    const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
+    const { user } = await editableBoard(req, id);
+    const boards = await siteCandidates(id, user.id);
+    // titles of boards one cannot open are never shown
+    return { boards: boards.map((b) => (b.reason === "no_access" ? { id: b.id, title: "", depth: b.depth, ok: false, reason: b.reason } : b)), max: SITE_MAX_BOARDS };
+  });
+
+  app.post("/api/boards/:id/static-site", async (req, reply) => {
+    const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
+    const body = parse(
+      z.object({ boards: z.array(z.string().min(1).max(64)).max(SITE_MAX_BOARDS), layout: z.enum(["article", "canvas"]).default("canvas"), name: z.string().trim().max(100).optional() }),
+      req.body,
+    );
+    const { user, board: start } = await editableBoard(req, id);
+    const candidates = await siteCandidates(id, user.id);
+    const allowed = new Map(candidates.filter((c) => c.ok).map((c) => [c.id, c]));
+    // the starting board always leads; the others in the order of the list
+    const chosen = [id, ...body.boards.filter((b) => b !== id && allowed.has(b))];
+    const rows = new Map<string, BoardRow>();
+    for (const bid of chosen) {
+      const a = await boardAccess(db, bid, user.id);
+      if (a) rows.set(bid, a.board as BoardRow);
+    }
+    // each board's folder: its public page's address, or its id for the starting board without one
+    const folder = new Map<string, string>();
+    for (const [bid, b] of rows) {
+      let name = (b.slug ?? bid).replace(/[^A-Za-z0-9_-]/g, "_") || bid;
+      while ([...folder.values()].includes(name)) name = `${name}_`;
+      folder.set(bid, name);
+    }
+    const linkedElsewhere = new Set<string>();
+    const pages: { id: string; html: string; images: string[]; fonts: StaticFont[]; description: string }[] = [];
+    let outside = new Map<string, string>();
+    // links out of the site go to public pages: find them all first
+    for (const [, b] of rows) for (const l of boardLinksOf(docFromState(await visitorState(b)), b.id)) if (!rows.has(l)) linkedElsewhere.add(l);
+    outside = await publicSlugs([...linkedElsewhere]);
+    const siteName = body.name || start.title;
+    for (const [bid, b] of rows) {
+      const page = await renderBoardPage(b, body.layout, {
+        boardHref: (t) => {
+          const f = folder.get(t.boardId);
+          if (f) return `../${f}/index.html${t.widgetId ? (body.layout === "canvas" ? `#w=${t.widgetId}` : `#s-${t.widgetId}`) : ""}`;
+          const slug = outside.get(t.boardId);
+          return slug ? `${config.publicUrl}/s/${slug}${t.widgetId ? `#w=${encodeURIComponent(t.widgetId)}` : ""}` : null;
+        },
+        imagePath: (hash) => `../images/${hash}.webp`,
+        home: { href: "../index.html", name: siteName },
+      });
+      pages.push({ id: bid, html: page.html, images: page.images, fonts: page.fonts, description: page.description });
+    }
+    // fonts: one set for the whole site, with the characters of every page
+    const used = new Map<string, StaticFont>();
+    for (const p of pages) for (const f of p.fonts) used.set(`${f.kind}|${f.bold}`, { kind: f.kind, bold: used.get(`${f.kind}|true`)?.bold || f.bold });
+    const fonts = await fontsForPage(config.webDist, pages.map((p) => p.html).join("\n"), [...used.values()]);
+    const files: Zippable = {
+      "index.html": strToU8(
+        renderSiteIndex({
+          name: siteName,
+          boards: pages.map((p) => ({ slug: folder.get(p.id)!, title: rows.get(p.id)!.title, description: p.description })),
+          generatedAt: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+        }),
+      ),
+    };
+    for (const p of pages) {
+      files[`${folder.get(p.id)}/index.html`] = strToU8(p.html.replace("<!--hiroba-fonts-->", fonts.files.size ? '<link rel="stylesheet" href="../fonts/fonts.css">' : ""));
+      await addImages(files, p.images, "images/");
+    }
+    if (fonts.files.size) {
+      files["fonts/fonts.css"] = strToU8(fonts.css);
+      for (const [name, buf] of fonts.files) files[`fonts/${name}`] = [buf, { level: 0 }];
+    }
+    const size = Object.values(files).reduce((n, f) => n + (Array.isArray(f) ? (f[0] as Uint8Array).length : (f as Uint8Array).length), 0);
+    if (size > config.maxImportMb * 1024 * 1024) fail(413, "too_large", "サイトが大きすぎます。入れるボードを減らしてください");
+    return sendZip(reply, files, zipName(siteName, "site"));
   });
 
   // ---- import ----

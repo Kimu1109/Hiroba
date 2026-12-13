@@ -62,6 +62,8 @@ export async function startServer(over: Partial<Config> = {}): Promise<TestServe
     calendarPollMs: 0,
     calendarPushDelayMs: -1,
     basePath: "",
+    smtpUrl: "",
+    mailFrom: "Hiroba <hiroba@localhost>",
     ...over,
   };
   if (over.basePath === undefined) config.basePath = basePathOf(config.publicUrl);

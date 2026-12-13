@@ -1,11 +1,20 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useState } from "react";
 import type { Editor } from "@tiptap/react";
+import { boardHref, parseBoardUrl } from "@hiroba/shared";
 import { safeHref } from "../richtext.tsx";
 import { Ico, type IconType } from "../icons.tsx";
-import { IconBold, IconH1, IconH2, IconItalic, IconLink, IconList, IconListNumbers, IconStrikethrough, IconUnlink } from "@tabler/icons-react";
+import { IconBold, IconH1, IconH2, IconItalic, IconLayoutBoard, IconLink, IconList, IconListNumbers, IconStrikethrough, IconUnlink } from "@tabler/icons-react";
+import { api } from "../api.ts";
+import { BASE } from "../base.ts";
+import { BoardLinkDialog } from "./BoardLinkDialog.tsx";
 
-/** Formatting buttons for the open rich-text editor. They never take focus from it. */
-export function RichTools({ editor }: { editor: Editor }) {
+/**
+ * Formatting buttons for the open rich-text editor. They never take focus from it.
+ * Links may point at web pages or at boards of this server (D69): a pasted board address
+ * is kept as "/b/<id>#w=<widget>", and "ボードへのリンク" picks one from a list.
+ */
+export function RichTools({ editor, boardId }: { editor: Editor; boardId?: string }) {
+  const [picking, setPicking] = useState(false);
   // re-render when the selection or formatting changes
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -37,11 +46,37 @@ export function RichTools({ editor }: { editor: Editor }) {
       {btn(IconListNumbers, "番号付き (1. + スペース)", editor.isActive("orderedList"), () => c().toggleOrderedList().run())}
       {btn(editor.isActive("link") ? IconUnlink : IconLink, editor.isActive("link") ? "リンクを外す" : "リンク", editor.isActive("link"), () => {
         if (editor.isActive("link")) return c().unsetLink().run();
-        const url = prompt("リンク先の URL", "https://");
+        const url = prompt("リンク先の URL (このサーバーのボードの URL も貼れます)", "https://");
+        const board = url ? parseBoardUrl(url, BASE) : null;
+        if (board?.boardId) return c().extendMarkRange("link").setLink({ href: boardHref(board.boardId, board.widgetId) }).run();
+        if (board?.slug) {
+          // a public page's address: keep the board's id (the address can change, the id does not)
+          const widgetId = board.widgetId;
+          void api.publicBoard(board.slug).then(
+            (r) => editor.isDestroyed || editor.chain().focus().extendMarkRange("link").setLink({ href: boardHref(r.board.id, widgetId) }).run(),
+            () => alert("その公開ページは見つかりません"),
+          );
+          return;
+        }
         const href = safeHref(url ?? "");
         if (href) c().extendMarkRange("link").setLink({ href }).run();
         else editor.commands.focus();
       })}
+      {boardId && !editor.isActive("link") && btn(IconLayoutBoard, "ボードへのリンク", false, () => setPicking(true))}
+      {picking && boardId && (
+        // inside .rich-tools: choosing in the dialog keeps the text box open
+        <BoardLinkDialog
+          selfId={boardId}
+          onPick={(a) => {
+            setPicking(false);
+            if (!editor.isDestroyed) editor.chain().focus().extendMarkRange("link").setLink({ href: boardHref(a.boardId, a.widgetId) }).run();
+          }}
+          onClose={() => {
+            setPicking(false);
+            if (!editor.isDestroyed) editor.commands.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

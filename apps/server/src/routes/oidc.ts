@@ -138,6 +138,8 @@ export function oidcRoutes(app: FastifyInstance, db: Db, auth: Auth, config: Con
       await db.query("INSERT INTO user_identities (provider, subject, user_id, email) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING", [provider, c.sub, userId, c.email]);
     } else return back(reply, "no_email");
 
+    // the provider vouches for the address (D68): mail may go there without a check of our own
+    if (verified && c.email) await db.query("UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 AND email = $2", [userId, c.email]);
     const user = await db.one<{ disabled_at: Date | null }>("SELECT disabled_at FROM users WHERE id = $1", [userId]);
     if (!user || user.disabled_at) return back(reply, "disabled");
     reply.setCookie(SESSION_COOKIE, await auth.createSession(userId, req.headers["user-agent"]), {

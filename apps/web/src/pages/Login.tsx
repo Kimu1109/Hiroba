@@ -93,6 +93,9 @@ export function LoginPage({ mode }: { mode: "login" | "signup" }) {
         <button className="primary" disabled={busy}>
           {busy ? "…" : signup ? "作成してはじめる" : "ログイン"}
         </button>
+        {!signup && config?.mail && (
+          <a className="small" {...linkProps("/forgot")}>パスワードを忘れた</a>
+        )}
         {sso && !setup && (
           <>
             <div className="or">または</div>

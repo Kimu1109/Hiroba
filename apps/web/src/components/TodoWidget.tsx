@@ -3,7 +3,7 @@
  * people checking different items at once both keep their change.
  */
 import { useEffect, useRef, useState } from "react";
-import { IconArrowDown, IconArrowUp, IconDots, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconDots, IconGripVertical, IconPlus, IconTrash } from "@tabler/icons-react";
 import { sortedTodoItems, zBetween, type TodoItem, type WidgetData } from "@hiroba/shared";
 
 const generateKeyBetween = (a: string | null, b: string | null) => zBetween(a ?? undefined, b ?? undefined);
@@ -64,6 +64,52 @@ export function TodoWidget({ w }: { w: WidgetData }) {
     const { id: _id, ...item } = all[i]!;
     save(id, { ...item, order: generateKeyBetween(lo, hi) });
   };
+  /** Put an item just before or after another (drag to reorder, M10 D73). */
+  const place = (id: string, target: string, after: boolean) => {
+    if (id === target) return;
+    const rest = all.filter((x) => x.id !== id);
+    const t = rest.findIndex((x) => x.id === target);
+    const item = all.find((x) => x.id === id);
+    if (t < 0 || !item) return;
+    const lo = after ? rest[t]!.order : rest[t - 1]?.order ?? null;
+    const hi = after ? rest[t + 1]?.order ?? null : rest[t]!.order;
+    const { id: _id, ...data } = item;
+    save(id, { ...data, order: generateKeyBetween(lo, hi) });
+  };
+  const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
+  const startDrag = (e: React.PointerEvent, id: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const grip = e.currentTarget as HTMLElement;
+    grip.setPointerCapture(e.pointerId);
+    let state: { id: string; over?: string; after?: boolean } = { id };
+    setDrag(state);
+    const onMove = (ev: PointerEvent) => {
+      const li = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>("li[data-item]");
+      const over = li?.dataset.item;
+      if (!li || !over || over === id) state = { id };
+      else {
+        const r = li.getBoundingClientRect();
+        state = { id, over, after: ev.clientY > r.top + r.height / 2 };
+      }
+      setDrag(state);
+    };
+    const onUp = () => {
+      grip.removeEventListener("pointermove", onMove);
+      grip.removeEventListener("pointerup", onUp);
+      grip.removeEventListener("pointercancel", onCancel);
+      if (state.over) place(id, state.over, !!state.after);
+      setDrag(null);
+    };
+    const onCancel = () => {
+      state = { id };
+      onUp();
+    };
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", onUp);
+    grip.addEventListener("pointercancel", onCancel);
+  };
   const remove = (id: string) => {
     const i = list.findIndex((x) => x.id === id);
     store?.setTodoItem(w.id, id, null);
@@ -89,8 +135,17 @@ export function TodoWidget({ w }: { w: WidgetData }) {
         {list.map((it) => {
           const late = !it.done && it.due && it.due < today();
           return (
-            <li key={it.id} className={`todo-item${it.done ? " done" : ""}`}>
+            <li
+              key={it.id}
+              data-item={it.id}
+              className={`todo-item${it.done ? " done" : ""}${drag?.id === it.id ? " dragging" : ""}${drag?.over === it.id ? (drag.after ? " drop-after" : " drop-before") : ""}`}
+            >
               <div className="todo-row">
+                {canChange && (
+                  <span className="todo-grip" title="ドラッグで並べ替え" aria-hidden onPointerDown={(e) => startDrag(e, it.id)}>
+                    <Ico icon={IconGripVertical} size={14} />
+                  </span>
+                )}
                 <input
                   type="checkbox"
                   checked={it.done}

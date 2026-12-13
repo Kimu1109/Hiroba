@@ -83,9 +83,10 @@ export function TimerWidget({ w }: { w: WidgetData }) {
     if (next.startedAt === undefined) delete next.startedAt;
     store.update(w.id, { props: next });
   };
+  // after the end, start begins again from the full time in one write (D73)
   const start = async () => {
     await syncClock();
-    set({ state: "running", startedAt: Math.round(serverNow()), elapsedMs: p.state === "paused" ? p.elapsedMs : 0 });
+    set({ state: "running", startedAt: Math.round(serverNow()), elapsedMs: p.state === "paused" && !finished ? p.elapsedMs : 0 });
   };
   const pause = () => set({ state: "paused", elapsedMs: Math.round(elapsed), startedAt: undefined });
   const reset = () => set({ state: "idle", elapsedMs: 0, startedAt: undefined });
@@ -120,16 +121,17 @@ export function TimerWidget({ w }: { w: WidgetData }) {
         <div className="timer-digits" role="timer" aria-live="off" aria-label={finished ? "時間になりました" : formatDuration(shown)}>
           {formatDuration(shown)}
         </div>
+        {finished && <div className="timer-done">終了</div>}
       </div>
       {canChange && (
         <div className="timer-controls w-live">
-          {p.state === "running" ? (
+          {p.state === "running" && !finished ? (
             <button className="primary" onClick={pause} aria-label="一時停止">
               <Ico icon={IconPlayerPause} size={16} /> 停止
             </button>
           ) : (
-            <button className="primary" onClick={() => void start()} aria-label={p.state === "paused" ? "再開" : "開始"}>
-              <Ico icon={IconPlayerPlay} size={16} /> {p.state === "paused" ? "再開" : "開始"}
+            <button className="primary" onClick={() => void start()} aria-label={finished ? "もう一度" : p.state === "paused" ? "再開" : "開始"}>
+              <Ico icon={IconPlayerPlay} size={16} /> {finished ? "もう一度" : p.state === "paused" ? "再開" : "開始"}
             </button>
           )}
           {p.state !== "idle" && (

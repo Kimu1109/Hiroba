@@ -26,7 +26,13 @@ export interface User {
   email: string;
   displayName: string;
   isAdmin: boolean;
+  /** the screen's colours (M10, D72) */
+  theme?: ThemePref;
+  /** the address is confirmed (M10, D68) */
+  emailVerified?: boolean;
 }
+
+export type ThemePref = "system" | "light" | "dark";
 
 /** Site branding (M8, D62) */
 export interface Branding {
@@ -50,6 +56,8 @@ export interface ServerConfig {
   /** public board shown at "/" (D13) */
   topBoardSlug: string | null;
   branding?: Branding;
+  /** the server can send mail (M10, D68) */
+  mail?: boolean;
 }
 
 export interface Board {
@@ -553,3 +561,63 @@ export const notesApi = {
 };
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// ---- M10: settings, email, a site of several boards ----
+
+export interface MySettings {
+  email: string;
+  emailVerified: boolean;
+  notifyEmail: "instant" | "digest" | "off";
+  notifyExcerpt: boolean;
+  digestHour: number;
+  tz: string;
+  theme: ThemePref;
+  mailEnabled: boolean;
+  mutedBoards: { id: string; title: string }[];
+}
+
+export interface MailStatus {
+  enabled: boolean;
+  from: string;
+  waiting: number;
+  failed: number;
+  sentToday: number;
+  failures: { to: string; subject: string; error: string | null; at: string }[];
+  retrying: { to: string; subject: string; error: string | null; attempts: number }[];
+}
+
+export interface SiteBoard {
+  id: string;
+  title: string;
+  slug?: string | null;
+  depth: number;
+  ok: boolean;
+  reason?: "not_public" | "no_access";
+}
+
+export const settingsApi = {
+  get: () => call<MySettings>("GET", "/api/me/settings"),
+  put: (b: Partial<Omit<MySettings, "email" | "emailVerified" | "mailEnabled" | "mutedBoards">> & { unmute?: string[] }) => call<{ ok: true }>("PUT", "/api/me/settings", b),
+  sendVerify: () => call<{ ok: true }>("POST", "/api/me/email/verify"),
+  verify: (token: string) => call<{ ok: true; email: string }>("POST", `/api/email/verify/${enc(token)}`),
+  unsubscribeInfo: (token: string) => call<{ email: string; board: { title: string; muted: boolean } | null; allOff: boolean }>("GET", `/api/email/unsubscribe/${enc(token)}`),
+  unsubscribe: (token: string, scope: "board" | "all") => call<{ ok: true; scope: "board" | "all" }>("POST", `/api/email/unsubscribe/${enc(token)}`, { scope }),
+  forgot: (email: string) => call<{ ok: true }>("POST", "/api/auth/forgot", { email }),
+  mailStatus: () => call<MailStatus>("GET", "/api/admin/email"),
+  testMail: (to?: string) => call<{ ok: true; status: MailStatus }>("POST", "/api/admin/email/test", to ? { to } : {}),
+  siteBoards: (boardId: string) => call<{ boards: SiteBoard[]; max: number }>("GET", `/api/boards/${enc(boardId)}/site-boards`),
+  /** the zip of a site of several boards */
+  async staticSite(boardId: string, b: { boards: string[]; layout: "article" | "canvas"; name?: string }): Promise<Blob> {
+    const res = await fetch(appUrl(`/api/boards/${enc(boardId)}/static-site`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-hiroba": "1" },
+      body: JSON.stringify(b),
+    });
+    if (!res.ok) {
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      throw new ApiError(res.status, j.error ?? "error", j.message ?? "書き出せませんでした");
+    }
+    return res.blob();
+  },
+};

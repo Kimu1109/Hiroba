@@ -515,4 +515,43 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN ('mention', 'reply', 'assigned'));
     `,
   },
+  {
+    id: "0019_reach",
+    sql: `
+      -- M10 (D68, D72): email notifications and the screen's colours
+      ALTER TABLE users ADD COLUMN email_verified_at timestamptz;
+      ALTER TABLE users ADD COLUMN notify_email text NOT NULL DEFAULT 'instant' CHECK (notify_email IN ('instant', 'digest', 'off'));
+      ALTER TABLE users ADD COLUMN notify_excerpt boolean NOT NULL DEFAULT true;
+      ALTER TABLE users ADD COLUMN digest_hour integer NOT NULL DEFAULT 8 CHECK (digest_hour BETWEEN 0 AND 23);
+      ALTER TABLE users ADD COLUMN tz text NOT NULL DEFAULT 'UTC';
+      ALTER TABLE users ADD COLUMN last_digest_at timestamptz;
+      ALTER TABLE users ADD COLUMN theme text NOT NULL DEFAULT 'system' CHECK (theme IN ('system', 'light', 'dark'));
+      ALTER TABLE notifications ADD COLUMN emailed_at timestamptz;
+      CREATE INDEX notifications_unsent ON notifications(created_at) WHERE emailed_at IS NULL AND read_at IS NULL;
+      CREATE TABLE email_outbox (
+        id         text PRIMARY KEY,
+        user_id    text REFERENCES users(id) ON DELETE CASCADE,
+        kind       text NOT NULL CHECK (kind IN ('notify', 'digest', 'verify', 'reset', 'test')),
+        board_id   text REFERENCES boards(id) ON DELETE CASCADE,
+        to_addr    text NOT NULL,
+        subject    text NOT NULL,
+        body_text  text NOT NULL,
+        body_html  text NOT NULL,
+        headers    jsonb NOT NULL DEFAULT '{}',
+        send_after timestamptz NOT NULL DEFAULT now(),
+        attempts   integer NOT NULL DEFAULT 0,
+        last_error text,
+        sent_at    timestamptz,
+        failed_at  timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX email_outbox_due ON email_outbox(send_after) WHERE sent_at IS NULL AND failed_at IS NULL;
+      CREATE INDEX email_outbox_user_board ON email_outbox(user_id, board_id, created_at DESC);
+      CREATE TABLE email_mutes (
+        user_id  text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        board_id text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        PRIMARY KEY (user_id, board_id)
+      );
+    `,
+  },
 ];

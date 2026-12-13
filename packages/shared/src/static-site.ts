@@ -19,6 +19,8 @@ import { CALLOUT_TAILS, SHAPE_KINDS, shapePath, shapeTextBox } from "./shapes.ts
 import { capMarkerDefs, capMarkerId, capsOf, connectorGeometry, lineColor, type Cap } from "./connector-geometry.ts";
 import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTarget, type TodoItem, type WidgetData } from "./model.ts";
 import { orderFrames } from "./outline.ts";
+import { gridCss, isDarkBackground, readBackground } from "./background.ts";
+import { parseBoardHref, splitLinks } from "./links.ts";
 
 export interface StaticEvent {
   title: string;
@@ -45,6 +47,10 @@ export interface StaticOptions {
   layout?: "article" | "canvas";
   /** votes per option of each poll widget (M9), given only where the poll shows its results to visitors */
   polls?: Map<string, Record<string, number>>;
+  /** this board's id: text links to it (D69) become jumps on the page */
+  boardId?: string;
+  /** part of a site of several boards (M10, D70): the link back to the site's front page, and the site's name */
+  home?: { href: string; name: string };
 }
 
 /** "mm:ss" or "h:mm:ss" */
@@ -79,12 +85,21 @@ const color = (v: unknown, d: string) => (typeof v === "string" && /^(#[0-9a-f]{
 const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const px = (n: number) => `${Math.round(n * 100) / 100}px`;
 const safeHref = (h: unknown) => (typeof h === "string" && /^(https?:|mailto:)/i.test(h.trim()) ? h.trim() : null);
+const extLink = (href: string, inner: string) => `<a href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank">${inner}</a>`;
+/** Plain text with its web addresses as links (D69). */
+const linkText = (t: unknown) =>
+  splitLinks(String(t ?? ""))
+    .map((p) => (p.href ? extLink(p.href, esc(p.text)) : esc(p.text)))
+    .join("");
+
+/** Where a board link in rich text goes on the page (null: not a link here). */
+export type RichHref = (href: string) => { href: string; external: boolean } | null;
 
 // ---- rich text (Tiptap / ProseMirror nodes as Yjs XML) → HTML ----
 
 const BLOCKS: Record<string, string> = { paragraph: "p", bulletList: "ul", orderedList: "ol", listItem: "li", blockquote: "blockquote" };
 
-function richText(t: Y.XmlText): string {
+function richText(t: Y.XmlText, resolve?: RichHref): string {
   return (t.toDelta() as { insert: unknown; attributes?: Record<string, Record<string, unknown>> }[])
     .map((op) => {
       let s = typeof op.insert === "string" ? esc(op.insert) : "";
@@ -94,16 +109,19 @@ function richText(t: Y.XmlText): string {
       if (a.italic) s = `<em>${s}</em>`;
       if (a.underline) s = `<u>${s}</u>`;
       if (a.strike) s = `<s>${s}</s>`;
-      const href = safeHref(a.link?.href);
-      if (href) s = `<a href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank">${s}</a>`;
+      const raw = a.link?.href;
+      const href = safeHref(raw);
+      if (href) return extLink(href, s);
+      const local = typeof raw === "string" && parseBoardHref(raw) ? resolve?.(raw) : null;
+      if (local) return local.external ? extLink(local.href, s) : `<a href="${esc(local.href)}">${s}</a>`;
       return s;
     })
     .join("");
 }
 
-function richNode(n: Y.XmlElement | Y.XmlText): string {
-  if (n instanceof Y.XmlText) return richText(n);
-  const inner = n.toArray().map((c) => richNode(c as Y.XmlElement | Y.XmlText)).join("");
+function richNode(n: Y.XmlElement | Y.XmlText, resolve?: RichHref): string {
+  if (n instanceof Y.XmlText) return richText(n, resolve);
+  const inner = n.toArray().map((c) => richNode(c as Y.XmlElement | Y.XmlText, resolve)).join("");
   if (n.nodeName === "heading") {
     const l = Math.min(3, Math.max(1, Number(n.getAttribute("level")) || 1));
     return `<h${l}>${inner}</h${l}>`;
@@ -115,10 +133,10 @@ function richNode(n: Y.XmlElement | Y.XmlText): string {
   return tag ? `<${tag}>${inner}</${tag}>` : `<div>${inner}</div>`;
 }
 
-export function richToHtml(f: Y.XmlFragment): string {
+export function richToHtml(f: Y.XmlFragment, resolve?: RichHref): string {
   return f
     .toArray()
-    .map((c) => richNode(c as Y.XmlElement | Y.XmlText))
+    .map((c) => richNode(c as Y.XmlElement | Y.XmlText, resolve))
     .join("");
 }
 
@@ -155,7 +173,7 @@ a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;
 .card{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;display:flex;flex-direction:column;gap:4px;color:inherit;text-decoration:none}
 iframe{border:0;width:100%;height:100%;border-radius:12px}
 svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
-.ev-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}footer{text-align:center;color:#64748b;font-size:12px;padding:24px}`;
+.ev-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}footer{text-align:center;color:#64748b;font-size:12px;padding:24px}a.home{color:#2563eb;text-decoration:none;font-size:14px;margin-right:12px}header.site a.home{display:inline-block;margin-bottom:4px}`;
 
 const FIT_JS = `(function(){function fit(){document.querySelectorAll('.fit').forEach(function(f){var s=f.firstElementChild,w=+s.dataset.w,h=+s.dataset.h,k=Math.min(1,f.clientWidth/w);s.style.transform='scale('+k+')';f.style.height=(h*k)+'px';f.style.overflow='hidden'})}addEventListener('resize',fit);fit()})();`;
 
@@ -207,6 +225,8 @@ export interface StaticFont {
 export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; images: string[]; fonts: StaticFont[] } {
   const ymap = getWidgetsMap(doc);
   const metaFont = getMetaMap(doc).get("defaultFont");
+  // the board's background (D71): its colour everywhere, its pattern on the pan/zoom page
+  const bg = readBackground(getMetaMap(doc).get("background"));
   const boardFont = (FONT_KINDS as readonly unknown[]).includes(metaFont) ? (metaFont as FontKind) : undefined;
   const all = new Map<string, WidgetData>();
   const rich = new Map<string, Y.XmlFragment>();
@@ -246,14 +266,32 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
   const anchor = (frameId: string | null) => (frameId ? `#s-${esc(frameId)}` : "#");
   const canvas = o.layout === "canvas";
   const bodyFont = `.stage,#stage{font-family:${FONT_STACKS[boardFont ?? "sans"].replace(/"/g, "'")}}`;
+  const dark = isDarkBackground(bg);
+  const pattern = gridCss(bg, 1);
+  const bgCss =
+    (bg.color ? `.stage{background:${bg.color}}#vp{background:${bg.color}}#stage .inner-frame{background:rgba(255,255,255,.08)}` : "") +
+    (pattern.backgroundImage ? `#stage{background-image:${pattern.backgroundImage};background-size:${pattern.backgroundSize}}` : "") +
+    (dark ? `.stage .text,.stage .rich,#stage .text,#stage .rich,.inner-frame>span{color:#f1f5f9}.stage a:not(.btn):not(.card),#stage a:not(.btn):not(.card){color:#93c5fd}` : "");
+  const homeLink = o.home ? `<a class="home" href="${esc(o.home.href)}">← ${esc(o.home.name)}</a>` : "";
   const jumpHref = (a: JumpTarget): string | null => {
     if (a.kind === "openUrl") return safeHref(a.url);
     if (canvas && a.kind === "jumpToWidget") return all.has(a.widgetId) ? `#w=${encodeURIComponent(a.widgetId)}` : null;
     if (canvas && a.kind === "jumpToPoint") return `#x=${Math.round(num(a.x, 0, -1e7, 1e7))}&y=${Math.round(num(a.y, 0, -1e7, 1e7))}&z=${num(a.zoom, 1, 0.02, 16)}`;
     if (a.kind === "jumpToWidget") return all.has(a.widgetId) ? anchor(sectionOf(a.widgetId) ?? null) : null;
-    if (a.kind === "openBoard") return safeHref(o.boardHref?.(a) ?? null);
+    if (a.kind === "openBoard") {
+      const h = o.boardHref?.(a) ?? null;
+      return h && (safeHref(h) || /^\.\.\/[A-Za-z0-9_-]+\/index\.html(#[A-Za-z0-9_=&%-]*)?$/.test(h)) ? h : null;
+    }
     const f = topFrames.find((f) => a.x >= f.x && a.y >= f.y && a.x <= f.x + f.w && a.y <= f.y + f.h);
     return f ? anchor(f.id) : null;
+  };
+
+  // text links to boards (D69): this board → a jump on the page, another board → what the caller says
+  const resolveRich: RichHref = (raw) => {
+    const t = parseBoardHref(raw);
+    if (!t) return null;
+    const h = t.boardId === o.boardId ? (t.widgetId ? jumpHref({ kind: "jumpToWidget", widgetId: t.widgetId }) : "#") : jumpHref({ kind: "openBoard", ...t });
+    return h ? { href: h, external: /^https?:/i.test(h) } : null;
   };
 
   const widgetHtml = (w: WidgetData, ox: number, oy: number): string => {
@@ -267,10 +305,10 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
     const va = st.verticalAlign ?? (w.type === "shape" ? "middle" : "top");
     switch (w.type) {
       case "sticky":
-        return `<div class="w sticky va-${va}" style="${box};background:${color(st.fill, "#fde68a")};${tcss}"><span>${esc(w.text)}</span></div>`;
+        return `<div class="w sticky va-${va}" style="${box};background:${color(st.fill, "#fde68a")};${tcss}"><span>${linkText(w.text)}</span></div>`;
       case "text": {
         const r = rich.get(w.id);
-        return r ? `<div class="w rich" style="${box};${tcss}">${richToHtml(r)}</div>` : `<div class="w text" style="${box};${tcss}">${esc(w.text)}</div>`;
+        return r ? `<div class="w rich" style="${box};${tcss}">${richToHtml(r, resolveRich)}</div>` : `<div class="w text" style="${box};${tcss}">${linkText(w.text)}</div>`;
       }
       case "shape": {
         // the same outline and text box as the editor (shapes.ts)
@@ -280,7 +318,7 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
         const dash = DASH[st.strokeStyle ?? "solid"];
         const [bx, by, bw, bh] = shapeTextBox(kind, tail);
         const svg = `<svg class="shape-svg" width="${px(w.w)}" height="${px(w.h)}" viewBox="0 0 ${w.w} ${w.h}"><path d="${shapePath(kind, w.w, w.h, tail)}" fill="${fillWithOpacity(st.fill ?? "#bfdbfe", st.fillOpacity)}" stroke="${sw > 0 ? (st.stroke ?? "#334155") : "none"}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash.split(" ").map((n) => Number(n) * Math.max(1, sw / 2)).join(" ")}"` : ""} stroke-linejoin="round"/></svg>`;
-        return `<div class="w shape" style="${box};overflow:visible">${svg}<div class="shape-text va-${va}" style="left:${bx * 100}%;top:${by * 100}%;width:${bw * 100}%;height:${bh * 100}%;${tcss}"><span>${esc(w.text)}</span></div></div>`;
+        return `<div class="w shape" style="${box};overflow:visible">${svg}<div class="shape-text va-${va}" style="left:${bx * 100}%;top:${by * 100}%;width:${bw * 100}%;height:${bh * 100}%;${tcss}"><span>${linkText(w.text)}</span></div></div>`;
       }
       case "image": {
         const src = String(w.props.src ?? "");
@@ -424,10 +462,10 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
 ${o.description ? `<meta name="description" content="${esc(o.description)}">` : ""}
 <meta property="og:title" content="${esc(o.title)}">
 <!--hiroba-fonts-->
-<style>${CSS}${CANVAS_CSS}${bodyFont}</style>
+<style>${CSS}${CANVAS_CSS}${bodyFont}${bgCss}</style>
 </head>
 <body class="canvas">
-<header class="bar"><h1>${esc(o.title)}</h1>${nav}<button class="ctl" data-zoom="out" aria-label="縮小">−</button><button class="ctl" data-zoom="in" aria-label="拡大">+</button><button class="ctl" data-zoom="all">全体</button></header>
+<header class="bar">${homeLink}<h1>${esc(o.title)}</h1>${nav}<button class="ctl" data-zoom="out" aria-label="縮小">−</button><button class="ctl" data-zoom="in" aria-label="拡大">+</button><button class="ctl" data-zoom="all">全体</button></header>
 <main id="vp"><div id="stage" data-w="${Math.ceil(W)}" data-h="${Math.ceil(H)}" data-ox="${Math.round(ox)}" data-oy="${Math.round(oy)}" style="width:${px(W)};height:${px(H)}">${sorted.map((w) => widgetHtml(w, ox, oy)).join("")}${connectorsIn(new Set(items.map((w) => w.id)), ox, oy)}</div></main>
 <footer class="note">Hiroba から書き出し${o.generatedAt ? ` (${esc(o.generatedAt)})` : ""} · ドラッグで移動、ホイール・ピンチで拡大縮小</footer>
 <script type="application/json" id="targets">${data}</script>
@@ -461,10 +499,10 @@ ${o.description ? `<meta name="description" content="${esc(o.description)}">` : 
 ${o.description ? `<meta name="description" content="${esc(o.description)}">` : ""}
 <meta property="og:title" content="${esc(o.title)}">
 <!--hiroba-fonts-->
-<style>${CSS}${bodyFont}</style>
+<style>${CSS}${bodyFont}${bgCss}</style>
 </head>
 <body>
-<header class="site"><h1>${esc(o.title)}</h1></header>
+<header class="site">${homeLink}<h1>${esc(o.title)}</h1></header>
 ${toc}
 ${sections.join("\n")}
 <footer>Hiroba から書き出し${o.generatedAt ? ` (${esc(o.generatedAt)})` : ""}</footer>
@@ -473,4 +511,37 @@ ${sections.join("\n")}
 </html>
 `;
   return { html, images: [...images], fonts: fonts() };
+}
+
+/** One board in a site of several boards (D70). */
+export interface SiteBoard {
+  slug: string;
+  title: string;
+  description?: string;
+}
+
+/** The front page of a site of several boards (D70): the site's name and a list of its boards, the first one leading. */
+export function renderSiteIndex(o: { name: string; boards: SiteBoard[]; generatedAt?: string }): string {
+  const items = o.boards
+    .map(
+      (b, i) =>
+        `<li${i === 0 ? ' class="first"' : ""}><a href="${esc(b.slug)}/index.html"><strong>${esc(b.title)}</strong>${b.description ? `<span class="muted">${esc(b.description)}</span>` : ""}</a></li>`,
+    )
+    .join("");
+  return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(o.name)}</title>
+<meta property="og:title" content="${esc(o.name)}">
+<style>${CSS}main{max-width:900px;margin:0 auto;padding:0 16px 24px}ul.boards{list-style:none;padding:0;display:grid;gap:12px}ul.boards a{display:flex;flex-direction:column;gap:4px;background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:14px 16px;color:inherit;text-decoration:none}ul.boards a:hover{box-shadow:0 2px 8px rgba(0,0,0,.14)}ul.boards li.first a{border-left:4px solid #2563eb}</style>
+</head>
+<body>
+<header class="site"><h1>${esc(o.name)}</h1></header>
+<main><ul class="boards">${items}</ul></main>
+<footer>Hiroba から書き出し${o.generatedAt ? ` (${esc(o.generatedAt)})` : ""}</footer>
+</body>
+</html>
+`;
 }

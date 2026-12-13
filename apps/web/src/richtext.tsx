@@ -7,10 +7,13 @@
  * names become elements, links must be http(s)/mailto, no innerHTML.
  * Editing: a Tiptap editor bound to the fragment is mounted for that widget only.
  */
+import { useBoardLinks } from "./board-links.ts";
 import { createContext, lazy, useContext, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import * as Y from "yjs";
 import type { Editor } from "@tiptap/react";
 import type { BoardStore } from "./store.ts";
+import { boardHref, parseBoardHref } from "@hiroba/shared";
+import { appUrl } from "./base.ts";
 
 /** The board store, for widgets that need their live Yjs types. */
 export const StoreContext = createContext<BoardStore | null>(null);
@@ -39,9 +42,24 @@ function renderText(t: Y.XmlText, key: string): ReactNode[] {
     if (a.underline) node = <u>{node}</u>;
     if (a.strike) node = <s>{node}</s>;
     const href = safeHref(a.link?.href);
-    if (href) node = <a href={href} target="_blank" rel="noopener noreferrer nofollow">{node}</a>;
+    const board = href ? null : parseBoardHref(a.link?.href);
+    // data-href: the canvas follows the link on click (D69); the href is for hovering and the keyboard
+    if (href) node = <a href={href} data-href={href} target="_blank" rel="noopener noreferrer nofollow">{node}</a>;
+    else if (board) node = <BoardAnchor boardId={board.boardId} widgetId={board.widgetId}>{node}</BoardAnchor>;
     return <span key={`${key}.${i}`}>{node}</span>;
   });
+}
+
+/** A link to a board (D69); hovering shows where it goes, for those who can open it. */
+function BoardAnchor({ boardId, widgetId, children }: { boardId: string; widgetId?: string; children: ReactNode }) {
+  const t = useBoardLinks([boardId]).get(boardId);
+  const href = boardHref(boardId, widgetId);
+  const title = t ? `ボード「${t.title || "無題のボード"}」へ` : t === null ? "リンク切れ (開けないボード)" : "別のボードへのリンク";
+  return (
+    <a href={appUrl(href)} data-href={href} className={`text-board-link${t === null ? " broken" : ""}`} title={title}>
+      {children}
+    </a>
+  );
 }
 
 function renderNode(n: Y.XmlElement | Y.XmlText, key: string): ReactNode {

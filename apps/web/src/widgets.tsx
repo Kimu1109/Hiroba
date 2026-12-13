@@ -5,7 +5,7 @@
  * every other widget naturally.
  */
 import { memo, Suspense, useEffect, useMemo, useRef } from "react";
-import { autoFontSize, DASH, fillWithOpacity, shapePath, shapeTextBox, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
+import { autoFontSize, splitLinks, DASH, fillWithOpacity, shapePath, shapeTextBox, textCss, type FontKind, type WidgetData, type WidgetStyle } from "@hiroba/shared";
 import { RichEditor, RichView, useStore } from "./richtext.tsx";
 import { ChatWidget } from "./components/ChatWidget.tsx";
 import { CalendarWidget } from "./components/CalendarWidget.tsx";
@@ -193,8 +193,26 @@ function TextBody({ w, editing, onTextChange, onEditEnd }: TextBodyProps) {
   }
   return (
     <div className="text" style={css}>
-      {w.text}
+      <LinkedText text={w.text ?? ""} />
     </div>
+  );
+}
+
+/** Plain text with its web addresses as links (D69: only on screen, the text itself is unchanged). */
+export function LinkedText({ text }: { text: string }) {
+  if (!/https?:\/\//i.test(text)) return <>{text}</>;
+  return (
+    <>
+      {splitLinks(text).map((p, i) =>
+        p.href ? (
+          <a key={i} href={p.href} data-href={p.href} target="_blank" rel="noopener noreferrer nofollow">
+            {p.text}
+          </a>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
   );
 }
 

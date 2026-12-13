@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconKey, IconLayoutGrid, IconLogout, IconSettings, IconX } from "@tabler/icons-react";
+import { IconKey, IconLayoutGrid, IconLogout, IconSettings, IconX, IconAdjustments } from "@tabler/icons-react";
 import { accountApi, api, errorMessage } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { navigate } from "../router.ts";
@@ -26,6 +26,10 @@ export function UserMenu() {
           <button role="menuitem" onClick={() => navigate("/boards")}>
             <Ico icon={IconLayoutGrid} />
             ボード一覧
+          </button>
+          <button role="menuitem" onClick={() => navigate("/settings")}>
+            <Ico icon={IconAdjustments} />
+            設定 (通知メール・画面の色)
           </button>
           {user.isAdmin && (
             <button role="menuitem" onClick={() => navigate("/admin")}>

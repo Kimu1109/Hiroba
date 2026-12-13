@@ -46,6 +46,8 @@ import { templateCatalogRoutes } from "./routes/template-catalog.ts";
 import { brandingOf, brandingRoutes } from "./routes/branding.ts";
 import { calendarLinkRoutes } from "./routes/calendar-links.ts";
 import { togetherRoutes } from "./routes/together.ts";
+import { emailRoutes } from "./routes/email.ts";
+import { Mailer } from "./mailer.ts";
 import { CalendarSync } from "./calsync/engine.ts";
 import { BUILTIN_FRAME_ORIGINS } from "@hiroba/shared";
 
@@ -57,6 +59,7 @@ export interface HirobaServer {
   secrets: Secrets;
   sync: Sync;
   calendars: CalendarSync;
+  mailer: Mailer;
   close(): Promise<void>;
 }
 
@@ -71,12 +74,15 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     logger: config.log ? { level: "info" } : false,
     trustProxy: true, // behind Caddy, nginx or Apache: req.ip is the client address
     bodyLimit: 1024 * 1024,
+    // signed tokens in email links (D68) are longer than the default 100
+    routerOptions: { maxParamLength: 2048 },
     // under a path (PUBLIC_URL=https://example.com/hiroba): route "<base>/x" as "/x" (D52)
     rewriteUrl: (req) => stripBase(req.url ?? "/", config.basePath),
   });
   if (applied.length) app.log.info({ applied }, "database migrated");
 
   const sync = createSync(db, auth, guests, secrets, (msg, extra) => app.log.warn(extra ?? {}, msg));
+  const mailer = new Mailer(db, config, secrets, (msg, extra) => app.log.warn(extra ?? {}, msg));
   const calendars = new CalendarSync(db, secrets, config, (boardId, calendarId) => sync.broadcast(boardId, { type: "calendar", calendarId }));
 
   await app.register(cookie);
@@ -94,8 +100,9 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   // CSRF: state-changing API calls must carry a custom header, which a
   // cross-site form or <img> cannot send (and cross-origin fetch would need CORS).
   app.addHook("preHandler", async (req) => {
-    // (Google's push notifications cannot send our header: they carry a secret channel token instead)
-    if (req.url.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-hiroba"] !== "1" && req.url !== "/api/calendar/google/notify") {
+    // (Google's push notifications cannot send our header: they carry a secret channel token instead;
+    // mail clients' one-click unsubscribe neither: the signed link is its own permission)
+    if (req.url.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-hiroba"] !== "1" && req.url !== "/api/calendar/google/notify" && !req.url.startsWith("/api/email/unsubscribe/")) {
       throw new HttpError(403, "csrf", "missing X-Hiroba header");
     }
   });
@@ -170,6 +177,7 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   linkRoutes(app, db, sync, secrets);
   brandingRoutes(app, db, config);
   oidcRoutes(app, db, auth, config);
+  emailRoutes(app, db, auth, secrets, mailer);
 
   // ---- web app ----
   const dist = config.webDist && existsSync(join(config.webDist, "index.html")) ? config.webDist : "";
@@ -252,6 +260,9 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   void indexLinks();
   const linkTimer = setInterval(indexLinks, 10 * 60_000);
   calendars.start();
+  mailer.start();
+  // rows of deleted widgets (reactions, votes, dots) once they have stayed deleted for 10 minutes (D73)
+  const sweepTimer = setInterval(() => void sync.sweepDeleted().catch((e) => app.log.warn(e, "sweeping deleted widgets failed")), 60_000);
 
   return {
     app,
@@ -261,8 +272,11 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     secrets,
     sync,
     calendars,
+    mailer,
     async close() {
       clearInterval(purge);
+      clearInterval(sweepTimer);
+      mailer.stop();
       clearInterval(linkTimer);
       await calendars.stop();
       // 1. save every open board now (edits may be waiting in the save debounce)

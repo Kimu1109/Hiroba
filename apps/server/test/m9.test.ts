@@ -103,7 +103,10 @@ describe("polls (D64)", () => {
     expect((await bob.req("PUT", `/api/boards/${boardId}/polls/P/votes`, { optionId: "c" })).json).toMatchObject({ mine: ["c"], counts: { b: 0, c: 1 } });
     ws.delete("P");
     await new Promise((r) => setTimeout(r, 300));
-    await t.server.sync.storeAll();
+    // kept for 10 minutes after the delete (D73), then gone
+    await t.server.sync.sweepDeleted();
+    expect(await t.server.db.query("SELECT * FROM poll_votes WHERE board_id = $1", [boardId])).not.toHaveLength(0);
+    await t.server.sync.sweepDeleted(0);
     const rows = await t.server.db.query("SELECT * FROM poll_votes WHERE board_id = $1", [boardId]);
     expect(rows).toHaveLength(0);
   });

@@ -5,6 +5,7 @@
 import { LIMITS, type GuestPolicy, type Role, type Visibility, type WidgetData } from "./model.ts";
 import { checkWidgetSchema } from "./schema.ts";
 import { changedStyleKeys, checkStyleValue } from "./style.ts";
+import { backgroundSchema } from "./background.ts";
 
 export interface Actor {
   role: Role;
@@ -28,7 +29,12 @@ export interface ValidationEnv {
   getFrame(id: string): WidgetData | undefined;
   /** the server's clock when the update arrived (timers, D65); omitted in tests that do not care */
   now?: number;
+  /** a board setting in the post-change state (meta values that are checked, M10) */
+  getMeta?(key: string): unknown;
 }
+
+/** Board settings editors may change too (the rest are the owner's, D16). */
+const EDITOR_META_KEYS = new Set(["background"]);
 
 const IMMUTABLE_KEYS = ["type", "createdBy", "createdAt"] as const;
 
@@ -50,7 +56,15 @@ export function validateChange(change: Change, env: ValidationEnv): string | nul
   const { actor, policy } = env;
   if (actor.role === "viewer") return "viewer cannot edit";
   if (change.kind === "unknown") return `unknown root type "${change.name}"`;
-  if (change.kind === "meta") return actor.role === "owner" ? null : "only the owner can change board settings";
+  if (change.kind === "meta") {
+    if (actor.role !== "owner" && !(actor.role === "editor" && change.keys.every((k) => EDITOR_META_KEYS.has(k)))) return "only the owner can change board settings";
+    // the background (D71): one of the offered colours, a known pattern, a grid in range
+    if (change.keys.includes("background") && env.getMeta) {
+      const v = env.getMeta("background");
+      if (v !== undefined && !backgroundSchema.safeParse(v).success) return "bad board background";
+    }
+    return null;
+  }
 
   const isGuest = actor.role === "guest";
   if (isGuest) {

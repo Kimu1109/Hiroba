@@ -104,6 +104,10 @@ export class BoardGuard {
       policy: policy ?? { visibility: readVisibility(this.real), guestPolicy: readGuestPolicy(this.real) },
       getFrame: (id: string) => readWidget(shadowWidgets, id),
       now: Date.now(),
+      getMeta: (key: string) => {
+        const v = getMetaMap(this.shadow).get(key);
+        return v instanceof Y.AbstractType ? v.toJSON() : v;
+      },
     };
     for (const c of changes) {
       if (c.kind === "widget") {

@@ -45,6 +45,8 @@ export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db:
         embedHosts: config.embedHosts,
         sso: config.oidc ? { name: config.oidc.name } : null,
         maxUploadMb: config.maxUploadMb,
+        // mail can be sent (D68): "forgot my password", confirming one's address
+        mail: !!(config.smtpUrl || config.mailTransport),
         // the public board shown at "/" (D13), if the admin set one
         topBoardSlug: await topBoardSlug(),
         // the site's name, logo, accent colour, favicon, public header / footer (D62)

@@ -161,7 +161,7 @@ export function WidgetExtras({ w }: { w: WidgetData }) {
   return (
     <>
       {reactionsOn && (shown.length > 0 || store.canReact) && (
-        <div className={`reactions w-live${shown.length ? "" : " empty"}`} onPointerDown={stop} onDoubleClick={stop}>
+        <div className={`reactions w-live${shown.length ? "" : " none-yet"}`} onPointerDown={stop} onDoubleClick={stop}>
           {shown.map((e) => {
             const who = summary[e]!;
             const mine = !!store.me && who.some((x) => x.key === store.me);

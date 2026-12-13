@@ -1,7 +1,7 @@
 /** Board moderation for the owner (and instance admins): recent writers, reports, bans. */
 import { useCallback, useEffect, useState } from "react";
 import { IconArrowBackUp, IconBan, IconCheck, IconCopy, IconDownload, IconWorldDownload, IconEye, IconX } from "@tabler/icons-react";
-import { errorMessage, moderationApi, templatesApi, templateDistApi, type Actor, type Ban, type Board, type Report } from "../api.ts";
+import { errorMessage, moderationApi, templatesApi, templateDistApi, type Actor, type Ban, type Board, type Report, settingsApi, type SiteBoard } from "../api.ts";
 import { Ico } from "../icons.tsx";
 import { navigate } from "../router.ts";
 import { FONT_KINDS, FONT_LABELS, FONT_STACKS, type FontKind } from "@hiroba/shared";
@@ -273,6 +273,7 @@ export function ModerationDialog({
               index.html と画像だけのサイトです。どこのウェブサーバーにも置けます。1 つ目はフレームが 1 つずつの節になる読み物、2 つ目はボードと同じ配置のまま、ドラッグやピンチで動かして見るページです。ボタンはページ内リンクになります
               {board.publishMode === "draft" ? " (下書きモードなので、公開済みの版を書き出します)" : ""}。チャットは表示されず、カレンダーは 90 日先までの予定の一覧になります。
             </p>
+            <SiteBox boardId={board.id} title={board.title} />
             <TemplateBox boardId={board.id} />
           </div>
         )}
@@ -354,3 +355,95 @@ function TemplateBox({ boardId }: { boardId: string }) {
   );
 }
 
+
+/** A site of several boards (M10, D70): this board and the public boards its links lead to, in one zip. */
+function SiteBox({ boardId, title }: { boardId: string; title: string }) {
+  const [list, setList] = useState<{ boards: SiteBoard[]; max: number } | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [layout, setLayout] = useState<"canvas" | "article">("canvas");
+  const [name, setName] = useState(title);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const open = async () => {
+    setError("");
+    try {
+      const r = await settingsApi.siteBoards(boardId);
+      setList(r);
+      setChosen(new Set(r.boards.filter((b) => b.ok).slice(0, r.max).map((b) => b.id)));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  const REASON = { not_public: "公開ページがありません", no_access: "開けないボード" } as const;
+  return (
+    <div className="site-box">
+      <hr />
+      {!list ? (
+        <button onClick={open}>
+          <Ico icon={IconWorldDownload} />
+          リンクでつながったボードもまとめて静的サイトにする…
+        </button>
+      ) : (
+        <>
+          <strong>つながったボードをまとめたサイト</strong>
+          <p className="small muted" style={{ margin: 0 }}>
+            このボードのボタンやテキストのリンクからたどれる、公開ページのあるボードを選べます ({list.max} 個まで)。サイトの中のボード同士のリンクはサイトの中でつながり、入れなかったボードへのリンクは公開ページへのリンクになります。
+          </p>
+          <ul className="site-boards">
+            {list.boards.map((b) => (
+              <li key={b.id} className={b.ok ? "" : "off"}>
+                <input
+                  type="checkbox"
+                  disabled={!b.ok || b.id === boardId}
+                  checked={chosen.has(b.id)}
+                  aria-label={b.title || "開けないボード"}
+                  onChange={(e) => {
+                    const next = new Set(chosen);
+                    if (e.target.checked) next.add(b.id);
+                    else next.delete(b.id);
+                    setChosen(next);
+                  }}
+                />
+                <span>{b.title || "(開けないボード)"}</span>
+                <span className="depth">{b.depth === 0 ? "このボード" : `${b.depth} 段先`}</span>
+                {!b.ok && b.reason && <span className="small">{REASON[b.reason]}</span>}
+              </li>
+            ))}
+          </ul>
+          <label className="row">
+            サイトの名前
+            <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <div className="row">
+            <button className={layout === "canvas" ? "on" : ""} onClick={() => setLayout("canvas")}>パン・ズーム</button>
+            <button className={layout === "article" ? "on" : ""} onClick={() => setLayout("article")}>読み物</button>
+          </div>
+          <button
+            className="primary"
+            disabled={busy || chosen.size > list.max}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                const blob = await settingsApi.staticSite(boardId, { boards: [...chosen].filter((id) => id !== boardId), layout, name: name.trim() || undefined });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = `${(name.trim() || title).replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "site"}-site.zip`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+              } catch (e) {
+                setError(errorMessage(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Ico icon={IconWorldDownload} />
+            {busy ? `${chosen.size} 個のボードを書き出しています…` : `${chosen.size} 個のボードを書き出す (.zip)`}
+          </button>
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}

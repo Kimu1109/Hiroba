@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ALL_COLORS, embedFrameUrl, isHttpUrl, type JumpTarget, type WidgetData } from "@hiroba/shared";
 import { BoardCanvas, type CanvasApi, type Tool } from "./Canvas.tsx";
+import { BackgroundControls, useSnap } from "./components/BackgroundControls.tsx";
 import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
@@ -201,6 +202,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [tool, setTool] = useState<Tool>("select");
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const isMemberEditor = board.role === "owner" || board.role === "editor";
+  const [snap, setSnap] = useSnap();
   const isGuest = board.role === "guest";
   const policy = board.guestPolicy;
   // guests edit public-edit boards when the owner allows it, once they have an identity
@@ -256,6 +258,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
       ready: () => store.widgets.size,
       run: (name: string, ms?: number) => runScenario(camera, store, name, ms, () => statsRef.current),
       stats: () => statsRef.current,
+      widgets: () => [...store.widgets.values()].map((w) => ({ id: w.id, type: w.type, x: w.x, y: w.y, w: w.w, h: w.h })),
     };
   }, [camera, store]);
 
@@ -534,6 +537,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         loaded={status !== "connecting"}
         assetsUrl={config?.assetsUrl ?? ""}
         onFiles={canEdit && !viewMode && canAddImages ? insertImages : undefined}
+        boardId={board.id}
+        snap={snap && canEdit && !viewMode}
       />
       <input
         ref={fileRef}
@@ -838,6 +843,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         <button className={minimapOpen ? "on" : ""} onClick={() => setMinimapOpen((o) => !o)} aria-label="ミニマップ" title="ミニマップ">
           <Ico icon={IconMap} />
         </button>
+        {canEdit && !viewMode && (
+          <>
+            <span className="zoombar-sep" />
+            <BackgroundControls store={store} canChange={isMemberEditor && !publicMode} snap={snap} setSnap={setSnap} />
+          </>
+        )}
         <span className="zoombar-sep" />
         <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8)} aria-label="縮小" title="縮小 (-)">
           <Ico icon={IconMinus} />
@@ -857,7 +868,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           </div>
           <StyleEditor store={store} selected={selected.filter(mayChange)} />
           {selected.some((w) => w.type === "shape" && mayChange(w)) && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape" && mayChange(w))} />}
-          {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
+          {richEditor && one?.type === "text" && <RichTools editor={richEditor} boardId={bench ? undefined : board.id} />}
           {selected.some((w) => w.type === "connector" && mayChange(w)) && <ConnectorEditor store={store} lines={selected.filter((w) => w.type === "connector" && mayChange(w))} />}
           {(one?.type === "chat" || one?.type === "calendar") && (
             <label className="row">

@@ -11,6 +11,7 @@ import * as Y from "yjs";
 import {
   createWidgetMap,
   getMetaMap,
+  readBackground,
   getWidgetsMap,
   widgetToJSON,
   zBetween,
@@ -201,6 +202,8 @@ export class BoardStore {
       defaultFont: (FONT_KINDS as readonly string[]).includes(m.get("defaultFont") as string) ? (m.get("defaultFont") as FontKind) : undefined,
       /** reactions on widgets (M9, D66); on unless the owner turned them off */
       reactions: m.get("reactions") !== false,
+      /** the board's background and grid (M10, D71) */
+      background: readBackground(m.get("background")),
     };
   }
 
