@@ -9,7 +9,7 @@
  */
 import { Hocuspocus, isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { BoardGuard, boardLinksOf, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, type Actor, type BoardPolicy } from "@hiroba/shared";
+import { BoardGuard, boardLinksOf, cloneWidgetMap, docFromState, getWidgetsMap, restoreInto, widgetToJSON, type Actor, type BoardPolicy, type Change, type WidgetData } from "@hiroba/shared";
 import { newId } from "./ids.ts";
 import type { Guests } from "./guests.ts";
 import type { Secrets } from "./secrets.ts";
@@ -118,6 +118,47 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
       [boardId, ctx.userId ?? "", ctx.guestId ?? "", ctx.ipHash],
     );
     return !!r;
+  }
+
+  // ---- M9: rows kept outside the document for widgets that may be gone ----
+  /** boards where a widget was deleted since the last store: their reactions and votes are swept then */
+  // widgets deleted, per board, with when (D73): their reactions, votes and dots stay for 10 minutes,
+  // so undo or a restore within that time brings everything back
+  const deletedAt = new Map<string, Map<string, number>>();
+  /** Delete the rows of widgets that have stayed deleted for `graceMs`. */
+  async function sweepDeleted(graceMs = 10 * 60_000) {
+    const now = Date.now();
+    for (const [boardId, widgets] of deletedAt) {
+      const due = [...widgets].filter(([, t]) => now - t >= graceMs).map(([id]) => id);
+      if (!due.length) continue;
+      const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+      const live = getWidgetsMap(doc);
+      const gone = due.filter((id) => !live.has(id));
+      for (const id of due) widgets.delete(id);
+      if (!widgets.size) deletedAt.delete(boardId);
+      if (!gone.length) continue;
+      await db.query("DELETE FROM reactions WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, gone]);
+      await db.query("DELETE FROM poll_votes WHERE board_id = $1 AND widget_id = ANY($2)", [boardId, gone]);
+      await db.query("DELETE FROM dot_votes v USING dot_vote_sessions s WHERE v.session_id = s.id AND s.board_id = $1 AND v.widget_id = ANY($2)", [boardId, gone]);
+    }
+  }
+
+  /** "Assigned" notifications (D63): someone else put a member in charge of a checklist item. */
+  async function notifyAssignees(boardId: string, ctx: SyncContext, changes: Change[]) {
+    for (const c of changes) {
+      if (c.kind !== "widget" || c.after?.type !== "todo") continue;
+      for (const [itemId, item] of Object.entries(c.after.items ?? {})) {
+        const was = c.before?.items?.[itemId]?.assignee;
+        if (!item.assignee || item.assignee === was || item.assignee === ctx.userId) continue;
+        const a = await boardAccess(db, boardId, item.assignee);
+        const u = a && (await db.one<{ disabled_at: Date | null }>("SELECT disabled_at FROM users WHERE id = $1", [item.assignee]));
+        if (!u || u.disabled_at) continue;
+        await db.query(
+          "INSERT INTO notifications (id, user_id, kind, board_id, thread_id, comment_id, actor_name, excerpt) VALUES ($1, $2, 'assigned', $3, $4, $5, $6, $7)",
+          [newId(), item.assignee, boardId, c.id, itemId, ctx.displayName, (item.text || String(c.after.props.title ?? "")).replace(/\s+/g, " ").slice(0, 140)],
+        );
+      }
+    }
   }
 
   const lastAutoSnapshot = new Map<string, number>();
@@ -263,6 +304,12 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
         void saveSnapshot(documentName, pre, getWidgetsMap(document).size, context.actorKey, null, "baseline", new Date()).catch(() => {});
       }
       for (const c of r.changes) {
+        if (c.kind !== "widget" || !c.before || c.after) continue;
+        const m = deletedAt.get(documentName) ?? deletedAt.set(documentName, new Map()).get(documentName)!;
+        m.set(c.id, Date.now());
+      }
+      if (r.changes.some((c) => c.kind === "widget" && c.after?.type === "todo")) void notifyAssignees(documentName, context, r.changes).catch(() => {});
+      for (const c of r.changes) {
         if (c.kind !== "widget") continue;
         const key = `${documentName}|${context.actorKey}|${c.id}`;
         if (!pendingChanges.has(key)) pendingChanges.set(key, { board: documentName, ctx: context, widget: c.id, created: !c.before });
@@ -345,6 +392,19 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
   }
 
   /** The board's current state: the live document if open, else the stored one. */
+  /** One widget as it is now (open board, else the stored state). */
+  async function readWidget(boardId: string, widgetId: string): Promise<WidgetData | undefined> {
+    const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+    const m = getWidgetsMap(doc).get(widgetId);
+    return m instanceof Y.Map ? widgetToJSON(widgetId, m) : undefined;
+  }
+
+  /** A board meta value as it is now. */
+  async function readMeta(boardId: string, key: string): Promise<unknown> {
+    const doc = hocuspocus.documents.get(boardId) ?? docFromState(await currentState(boardId));
+    return doc.getMap("meta").get(key);
+  }
+
   async function currentState(boardId: string): Promise<Uint8Array> {
     const live = hocuspocus.documents.get(boardId);
     if (live) return Y.encodeStateAsUpdate(live);
@@ -446,7 +506,7 @@ export function createSync(db: Db, auth: Auth, guests: Guests, secrets: Secrets,
     hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
   }
 
-  return { hocuspocus, guards, stats, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, flushChanges, isBanned, revertActor, closeUserEverywhere };
+  return { hocuspocus, guards, stats, sweepDeleted, indexPendingLinks, closeConnections, setPolicy, storeAll, snapshotNow, restore, broadcast, currentState, readWidget, readMeta, flushChanges, isBanned, revertActor, closeUserEverywhere };
 }
 
 export type Sync = ReturnType<typeof createSync>;

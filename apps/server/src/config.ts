@@ -52,7 +52,15 @@ export interface Config {
   fonts: "bundled" | "system";
   /** template catalogs offered on the admin page until the admin edits the list (TEMPLATE_CATALOGS, comma separated) */
   templateCatalogs: string[];
+  /** Email notifications (D68): smtp:// or smtps://user:pass@host:port (SMTP_URL); empty = no email */
+  smtpUrl: string;
+  /** the sender (MAIL_FROM), e.g. "Hiroba <hiroba@example.com>" */
+  mailFrom: string;
   /** Tests only (never from the environment): */
+  /** a nodemailer transport to use instead of SMTP_URL */
+  mailTransport?: object;
+  /** wait before emailing a notification (ms, default 5 minutes) and between mails about one board (default 10 minutes) */
+  mailDelays?: { first: number; perBoard: number };
   /** let link previews and CalDAV reach loopback / private addresses */
   allowPrivateFetch?: boolean;
   /** talk to a fake Google */
@@ -103,6 +111,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             allowSignup: bool(env.OIDC_ALLOW_SIGNUP, true),
           }
         : null,
+    smtpUrl: /^smtps?:\/\//i.test(env.SMTP_URL ?? "") ? env.SMTP_URL! : "",
+    mailFrom: env.MAIL_FROM || `Hiroba <hiroba@${new URL(publicUrl).hostname}>`,
     ngWords: (env.NG_WORDS ?? "").split(",").map((w) => w.trim().toLowerCase()).filter(Boolean),
   };
 }

@@ -227,7 +227,7 @@ function Thread({ thread, canWrite, reload, onResolved }: { thread: CommentThrea
 
 // members of the board, for @mention suggestions (logged-in people only; others get none)
 const memberCache = new Map<string, Promise<Member[]>>();
-function useMembers(boardId: string | undefined, enabled: boolean): Member[] {
+export function useMembers(boardId: string | undefined, enabled: boolean): Member[] {
   const [list, setList] = useState<Member[]>([]);
   useEffect(() => {
     if (!boardId || !enabled) return;

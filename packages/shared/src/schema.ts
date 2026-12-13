@@ -18,6 +18,16 @@ const jumpTarget = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("openBoard"), boardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), widgetId: id.optional() }),
 ]);
 
+export const todoItemSchema = z.object({
+  text: z.string().max(500),
+  done: z.boolean(),
+  order: z.string().min(1).max(64),
+  assignee: id.optional(),
+  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "期限は YYYY-MM-DD").optional(),
+  doneBy: id.optional(),
+  doneAt: z.number().optional(),
+});
+
 const connectorEnd = z.object({ id: id.optional(), x: coord, y: coord, anchor: z.enum(["auto", "top", "right", "bottom", "left"]).optional() });
 
 const propsByType = {
@@ -64,6 +74,28 @@ const propsByType = {
       }
     }, "plugin data too large"),
   }),
+  // M9 (D63〜D65)
+  todo: z.object({ title: z.string().max(100), hideDone: z.boolean().optional(), doneLast: z.boolean().optional() }),
+  vote: z
+    .object({
+      question: z.string().max(200),
+      options: z.array(z.object({ id, label: z.string().max(100) })).min(2).max(20),
+      maxChoices: z.number().int().min(1).max(20),
+      anonymous: z.boolean(),
+      showResults: z.enum(["always", "after-vote", "after-close"]),
+      closesAt: z.number().int().positive().optional(),
+      closed: z.boolean(),
+    })
+    .refine((p) => new Set(p.options.map((o) => o.id)).size === p.options.length, "選択肢の id が重複しています")
+    .refine((p) => p.maxChoices <= p.options.length, "選べる数が選択肢の数を超えています"),
+  timer: z.object({
+    mode: z.enum(["countdown", "stopwatch"]),
+    durationMs: z.number().int().min(1000).max(24 * 3600_000),
+    state: z.enum(["idle", "running", "paused"]),
+    startedAt: z.number().int().positive().optional(),
+    elapsedMs: z.number().int().min(0).max(30 * 24 * 3600_000),
+    sound: z.boolean().optional(),
+  }),
   ink: z.object({
     points: z.array(z.number().finite()).max(LIMITS.maxInkPoints * 2),
     color: z.string().max(32),
@@ -87,6 +119,11 @@ export const widgetBaseSchema = z.object({
   text: z.string().max(LIMITS.maxTextLength).optional(),
   /** rich text (text widgets): Y.XmlFragment serialised as XML by Yjs */
   rich: z.string().max(LIMITS.maxRichLength).optional(),
+  /** checklist items (todo widgets, D63) */
+  items: z
+    .record(id, todoItemSchema)
+    .refine((r) => Object.keys(r).length <= LIMITS.maxTodoItems, `項目は ${LIMITS.maxTodoItems} 個まで`)
+    .optional(),
   v: z.number().int().nonnegative(),
   createdBy: id,
   createdAt: z.number(),
@@ -98,6 +135,7 @@ export const widgetBaseSchema = z.object({
 export function checkWidgetSchema(w: unknown): string | null {
   const base = widgetBaseSchema.safeParse(w);
   if (!base.success) return `schema: ${base.error.issues[0]?.path.join(".")} ${base.error.issues[0]?.message}`;
+  if (base.data.items !== undefined && base.data.type !== "todo") return "schema: items only on checklists";
   const props = propsByType[base.data.type].safeParse(base.data.props);
   if (!props.success) return `schema: props.${props.error.issues[0]?.path.join(".")} ${props.error.issues[0]?.message}`;
   return null;

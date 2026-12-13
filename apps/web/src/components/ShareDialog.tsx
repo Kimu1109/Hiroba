@@ -226,6 +226,8 @@ export function ShareDialog({
                 ["canUploadImage", "画像を追加する"],
                 ["canSetDisplayName", "表示名を自分で決める"],
                 ["canEditOthers", "ほかの人の書き込みを動かす・消す"],
+                ["canVote", "投票する (投票・ドット投票)"],
+                ["canReact", "リアクションを付ける"],
               ] as const
             ).map(([k, label]) => (
               <label key={k} className="row">

@@ -10,6 +10,8 @@ import { PresenterPage } from "./pages/Presenter.tsx";
 import { AdminPage } from "./pages/Admin.tsx";
 import { ResetPage } from "./pages/Reset.tsx";
 import { Brand, BrandingEffects } from "./components/Brand.tsx";
+import { ForgotPage, SettingsPage, UnsubscribePage, VerifyEmailPage } from "./pages/Settings.tsx";
+import { useAccountTheme } from "./theme.ts";
 
 export function App() {
   return (
@@ -23,12 +25,14 @@ export function App() {
 function Routes() {
   const path = usePath();
   const { user, loading, config } = useAuth();
+  // the screen's colours follow the account once logged in (D72)
+  useAccountTheme(user?.theme);
   let m: Record<string, string> | null;
 
   // "/" is the admin's public top board when one is set (D13); otherwise it leads into the app
   const top = config?.topBoardSlug ?? null;
   // pages that need a login send you there and back
-  const needsLogin = (path === "/" && !top) || path === "/boards" || path === "/admin";
+  const needsLogin = (path === "/" && !top) || path === "/boards" || path === "/admin" || path === "/settings";
   useEffect(() => {
     if (loading) return;
     // a fresh install sends the entry pages to "create the admin account" (not /bench, /b/..., /invite/...)
@@ -49,6 +53,10 @@ function Routes() {
   if ((m = match("/s/:slug", path))) return <PublicPage key={m.slug} slug={m.slug!} />;
   if ((m = match("/reset/:token", path))) return <ResetPage token={m.token!} />;
   if (path === "/admin") return user ? <AdminPage /> : null;
+  if (path === "/settings") return user ? <SettingsPage /> : null;
+  if (path === "/forgot") return <ForgotPage />;
+  if ((m = match("/verify-email/:token", path))) return <VerifyEmailPage token={m.token!} />;
+  if ((m = match("/unsubscribe/:token", path))) return <UnsubscribePage token={m.token!} />;
   if (path === "/") return top ? <PublicPage slug={top} /> : null;
   return (
     <main className="auth-page">

@@ -1,6 +1,6 @@
 /** The bell: comment mentions and replies (M6). Polls every 30 s and when the tab comes back. */
 import { useCallback, useEffect, useState } from "react";
-import { IconBell, IconMessageCircle } from "@tabler/icons-react";
+import { IconBell, IconListCheck, IconMessageCircle } from "@tabler/icons-react";
 import { notificationsApi, type Notification } from "../api.ts";
 import { navigate } from "../router.ts";
 import { Ico } from "../icons.tsx";
@@ -41,7 +41,8 @@ export function NotificationsBell() {
     setOpen(false);
     if (!n.read) await notificationsApi.read([n.id]).catch(() => {});
     void load();
-    navigate(`/b/${n.boardId}#c=${n.threadId}`);
+    // a checklist item: the checklist itself (threadId is its widget id)
+    navigate(n.kind === "assigned" ? `/b/${n.boardId}#w=${n.threadId}` : `/b/${n.boardId}#c=${n.threadId}`);
   };
 
   return (
@@ -61,16 +62,16 @@ export function NotificationsBell() {
             )}
           </div>
           {list.length === 0 ? (
-            <p className="small muted">通知はありません。コメントで @ で呼ばれたり、発言したスレッドに返信があったりすると、ここに届きます。</p>
+            <p className="small muted">通知はありません。コメントで @ で呼ばれたり、発言したスレッドに返信があったり、チェックリストの担当になったりすると、ここに届きます。</p>
           ) : (
             <ul>
               {list.map((n) => (
                 <li key={n.id}>
                   <button role="menuitem" className={n.read ? "" : "unread-item"} onClick={() => go(n)}>
-                    <Ico icon={IconMessageCircle} size={16} />
+                    <Ico icon={n.kind === "assigned" ? IconListCheck : IconMessageCircle} size={16} />
                     <span>
                       <span className="notif-what">
-                        <strong>{n.actor}</strong> さんが{n.kind === "mention" ? "あなたをメンションしました" : "返信しました"}
+                        <strong>{n.actor}</strong> さんが{n.kind === "mention" ? "あなたをメンションしました" : n.kind === "assigned" ? "あなたを担当にしました" : "返信しました"}
                         <span className="muted"> · {n.boardTitle} · {ago(n.createdAt)}</span>
                       </span>
                       <span className="notif-excerpt">{n.excerpt}</span>

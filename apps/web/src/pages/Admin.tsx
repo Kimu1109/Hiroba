@@ -1,7 +1,7 @@
 /** /admin: instance administration (admins only). */
 import { useCallback, useEffect, useState } from "react";
 import { IconCopy, IconDownload, IconUpload, IconKey, IconLock, IconLockOpen, IconShield, IconUserPlus } from "@tabler/icons-react";
-import { adminApi, brandingApi, errorMessage, type Branding, moderationApi, pluginsApi, templateDistApi, templatesApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report } from "../api.ts";
+import { adminApi, brandingApi, errorMessage, type Branding, moderationApi, pluginsApi, templateDistApi, templatesApi, type CatalogEntry, type PluginInfo, type AdminBoard, type AdminUser, type Overview, type Report, settingsApi, type MailStatus } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { linkProps } from "../router.ts";
 import { appUrl } from "../base.ts";
@@ -11,7 +11,7 @@ import { Ico, TOOL_ICONS } from "../icons.tsx";
 import { loadPlugins } from "../components/PluginWidget.tsx";
 import { Brand } from "../components/Brand.tsx";
 
-type Tab = "overview" | "users" | "boards" | "reports" | "plugins" | "templates" | "settings";
+type Tab = "overview" | "users" | "boards" | "reports" | "plugins" | "templates" | "settings" | "mail";
 const TABS: [Tab, string][] = [
   ["overview", "概要"],
   ["users", "ユーザー"],
@@ -19,6 +19,7 @@ const TABS: [Tab, string][] = [
   ["reports", "通報"],
   ["plugins", "プラグイン"],
   ["templates", "テンプレート"],
+  ["mail", "メール"],
   ["settings", "設定"],
 ];
 const visLabel = { private: "非公開", team: "チーム", link: "リンク共有", "public-view": "公開ページ", "public-edit": "公開・誰でも編集" } as const;
@@ -63,6 +64,7 @@ export function AdminPage() {
         {tab === "plugins" && <PluginsTab onError={setError} />}
         {tab === "templates" && <TemplatesTab onError={setError} />}
         {tab === "settings" && <SettingsTab onError={setError} />}
+        {tab === "mail" && <MailTab onError={setError} />}
       </section>
     </main>
   );
@@ -769,6 +771,76 @@ function TemplatesTab({ onError }: { onError(e: string): void }) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** Email (M10, D68): is SMTP set up, what waits, what failed, and a test mail. */
+function MailTab({ onError }: { onError(e: string): void }) {
+  const [st, setSt] = useState<MailStatus | null>(null);
+  const [to, setTo] = useState("");
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    settingsApi.mailStatus().then(setSt, (e) => onError(errorMessage(e)));
+  }, [onError]);
+  if (!st) return <p className="muted">読み込み中…</p>;
+  return (
+    <div className="settings-list">
+      {st.enabled ? (
+        <p>
+          メールを送れます (送信元: <code>{st.from}</code>)。この 24 時間に送ったメール: {st.sentToday} 通、送信待ち: {st.waiting} 通、送れなかったメール: {st.failed} 通。
+        </p>
+      ) : (
+        <p>
+          メールは送りません。環境変数 <code>SMTP_URL</code> (例: <code>smtps://user:pass@smtp.example.com:465</code>) と <code>MAIL_FROM</code> を設定すると、通知メール・アドレスの確認・パスワードの再設定メールが使えます。
+        </p>
+      )}
+      {st.enabled && (
+        <form
+          className="row"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setNote("");
+            try {
+              const r = await settingsApi.testMail(to || undefined);
+              setSt(r.status);
+              setNote(r.status.retrying.length ? "送れませんでした。下の内容を確かめてください (時間をおいて送り直します)" : "テストメールを送りました");
+            } catch (err) {
+              onError(errorMessage(err));
+            }
+          }}
+        >
+          <input type="email" value={to} placeholder="あて先 (空なら自分)" onChange={(e) => setTo(e.target.value)} />
+          <button>テストメールを送る</button>
+        </form>
+      )}
+      {note && <p className="small">{note}</p>}
+      {st.retrying.length > 0 && (
+        <>
+          <strong className="small">送り直し待ち</strong>
+          <ul className="list">
+            {st.retrying.map((f, i) => (
+              <li key={i}>
+                <span>{f.to} — {f.subject}</span>
+                <span className="small muted">{f.attempts} 回失敗: {f.error}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {st.failures.length > 0 && (
+        <>
+          <strong className="small">送れなかったメール (24 時間試して諦めたもの)</strong>
+          <ul className="list">
+            {st.failures.map((f, i) => (
+              <li key={i}>
+                <span>{f.to} — {f.subject}</span>
+                <span className="small muted">{new Date(f.at).toLocaleString()}: {f.error}</span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

@@ -29,6 +29,8 @@ services:
       PLUGIN_CATALOGS: ${PLUGIN_CATALOGS:-}
       TEMPLATE_CATALOGS: ${TEMPLATE_CATALOGS:-}
       FONTS: ${FONTS:-bundled}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       NODE_OPTIONS: --max-old-space-size=${APP_HEAP_MB:-768}
     volumes:
       - app-data:/data

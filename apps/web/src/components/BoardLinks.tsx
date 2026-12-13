@@ -4,7 +4,8 @@
  * table of contents.
  */
 import { useEffect, useState } from "react";
-import type { JumpTarget } from "@hiroba/shared";
+import * as Y from "yjs";
+import { getWidgetsMap, parseBoardHref, richLinks, type JumpTarget } from "@hiroba/shared";
 import { IconArrowNarrowLeft, IconArrowNarrowRight, IconLinkOff } from "@tabler/icons-react";
 import { api } from "../api.ts";
 import { linkPath, useBoardLinks, type LinkTarget, type OpenBoard } from "../board-links.ts";
@@ -16,6 +17,17 @@ export function BoardLinks({ boardId, store, onJump }: { boardId: string; store:
   const out = [...store.widgets.values()]
     .filter((w) => w.type === "button" && (w.props.action as JumpTarget | undefined)?.kind === "openBoard")
     .map((w) => ({ id: w.id, label: String(w.props.label ?? ""), action: w.props.action as OpenBoard }));
+  // links in text widgets count too (D69)
+  for (const w of store.widgets.values()) {
+    if (w.type !== "text") continue;
+    const rich = (getWidgetsMap(store.doc).get(w.id) as Y.Map<unknown> | undefined)?.get("rich");
+    if (!(rich instanceof Y.XmlFragment)) continue;
+    for (const h of richLinks(rich)) {
+      const b = parseBoardHref(h);
+      if (b && b.boardId !== boardId && !out.some((o) => o.action.boardId === b.boardId && o.action.widgetId === b.widgetId))
+        out.push({ id: w.id, label: "テキストのリンク", action: { kind: "openBoard", ...b } as OpenBoard });
+    }
+  }
   const targets = useBoardLinks(out.map((o) => o.action.boardId));
   const [incoming, setIncoming] = useState<(LinkTarget & { id: string })[] | null>(null);
   useEffect(() => {

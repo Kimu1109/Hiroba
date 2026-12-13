@@ -465,4 +465,93 @@ export const MIGRATIONS: { id: string; sql: string }[] = [
       ALTER TABLE calendar_events ADD COLUMN color text;
     `,
   },
+  {
+    id: "0018_together",
+    sql: `
+      -- M9 (D63〜D67): votes, reactions and dot votes live here, never in the board document
+      CREATE TABLE poll_votes (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        option_id  text NOT NULL,
+        voter_kind text NOT NULL CHECK (voter_kind IN ('user', 'guest')),
+        voter_id   text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (widget_id, voter_kind, voter_id, option_id)
+      );
+      CREATE INDEX poll_votes_board ON poll_votes(board_id, widget_id);
+      CREATE TABLE reactions (
+        board_id   text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        emoji      text NOT NULL,
+        actor_kind text NOT NULL CHECK (actor_kind IN ('user', 'guest')),
+        actor_id   text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (widget_id, emoji, actor_kind, actor_id)
+      );
+      CREATE INDEX reactions_board ON reactions(board_id);
+      CREATE TABLE dot_vote_sessions (
+        id             text PRIMARY KEY,
+        board_id       text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        started_by     text REFERENCES users(id) ON DELETE SET NULL,
+        per_person     integer NOT NULL CHECK (per_person BETWEEN 1 AND 20),
+        max_per_widget integer CHECK (max_per_widget IS NULL OR max_per_widget >= 1),
+        hide_counts    boolean NOT NULL DEFAULT false,
+        frame_id       text,
+        started_at     timestamptz NOT NULL DEFAULT now(),
+        ended_at       timestamptz,
+        cleared_at     timestamptz
+      );
+      CREATE INDEX dot_vote_sessions_board ON dot_vote_sessions(board_id, started_at DESC);
+      CREATE TABLE dot_votes (
+        session_id text NOT NULL REFERENCES dot_vote_sessions(id) ON DELETE CASCADE,
+        widget_id  text NOT NULL,
+        actor_kind text NOT NULL CHECK (actor_kind IN ('user', 'guest')),
+        actor_id   text NOT NULL,
+        points     integer NOT NULL CHECK (points >= 1),
+        PRIMARY KEY (session_id, widget_id, actor_kind, actor_id)
+      );
+      -- checklist items assigned to someone (D63)
+      ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+      ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN ('mention', 'reply', 'assigned'));
+    `,
+  },
+  {
+    id: "0019_reach",
+    sql: `
+      -- M10 (D68, D72): email notifications and the screen's colours
+      ALTER TABLE users ADD COLUMN email_verified_at timestamptz;
+      ALTER TABLE users ADD COLUMN notify_email text NOT NULL DEFAULT 'instant' CHECK (notify_email IN ('instant', 'digest', 'off'));
+      ALTER TABLE users ADD COLUMN notify_excerpt boolean NOT NULL DEFAULT true;
+      ALTER TABLE users ADD COLUMN digest_hour integer NOT NULL DEFAULT 8 CHECK (digest_hour BETWEEN 0 AND 23);
+      ALTER TABLE users ADD COLUMN tz text NOT NULL DEFAULT 'UTC';
+      ALTER TABLE users ADD COLUMN last_digest_at timestamptz;
+      ALTER TABLE users ADD COLUMN theme text NOT NULL DEFAULT 'system' CHECK (theme IN ('system', 'light', 'dark'));
+      ALTER TABLE notifications ADD COLUMN emailed_at timestamptz;
+      CREATE INDEX notifications_unsent ON notifications(created_at) WHERE emailed_at IS NULL AND read_at IS NULL;
+      CREATE TABLE email_outbox (
+        id         text PRIMARY KEY,
+        user_id    text REFERENCES users(id) ON DELETE CASCADE,
+        kind       text NOT NULL CHECK (kind IN ('notify', 'digest', 'verify', 'reset', 'test')),
+        board_id   text REFERENCES boards(id) ON DELETE CASCADE,
+        to_addr    text NOT NULL,
+        subject    text NOT NULL,
+        body_text  text NOT NULL,
+        body_html  text NOT NULL,
+        headers    jsonb NOT NULL DEFAULT '{}',
+        send_after timestamptz NOT NULL DEFAULT now(),
+        attempts   integer NOT NULL DEFAULT 0,
+        last_error text,
+        sent_at    timestamptz,
+        failed_at  timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX email_outbox_due ON email_outbox(send_after) WHERE sent_at IS NULL AND failed_at IS NULL;
+      CREATE INDEX email_outbox_user_board ON email_outbox(user_id, board_id, created_at DESC);
+      CREATE TABLE email_mutes (
+        user_id  text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        board_id text NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        PRIMARY KEY (user_id, board_id)
+      );
+    `,
+  },
 ];

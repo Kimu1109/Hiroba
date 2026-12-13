@@ -3,7 +3,7 @@
  * kept in the database. Used to hash IP addresses (bans, logs) and to encrypt
  * stored credentials (external calendars).
  */
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db.ts";
 
 export class Secrets {
@@ -24,6 +24,29 @@ export class Secrets {
   /** Keyed hash of an IP address: bans and logs never hold the address itself. */
   ipHash(ip: string): string {
     return createHmac("sha256", this.key).update(`ip:${ip}`).digest("base64url").slice(0, 22);
+  }
+
+  /** A tamper-proof token for a small payload (email links, D68): "<payload>.<mac>", both base64url. */
+  sign(purpose: string, payload: unknown): string {
+    const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    return `${body}.${this.mac(purpose, body)}`;
+  }
+
+  /** The payload of a token made by sign() for the same purpose, or null. */
+  verifySigned<T>(purpose: string, token: string): T | null {
+    const [body, mac] = token.split(".");
+    if (!body || !mac || token.length > 2000) return null;
+    const want = this.mac(purpose, body);
+    if (mac.length !== want.length || !timingSafeEqual(Buffer.from(mac), Buffer.from(want))) return null;
+    try {
+      return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private mac(purpose: string, body: string) {
+    return createHmac("sha256", this.key).update(`${purpose}:${body}`).digest("base64url");
   }
 
   encrypt(plain: string): Buffer {

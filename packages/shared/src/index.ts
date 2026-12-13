@@ -11,3 +11,4 @@ export * from "./links.ts";
 export * from "./style.ts";
 export * from "./shapes.ts";
 export * from "./connector-geometry.ts";
+export * from "./background.ts";

@@ -10,6 +10,10 @@ export interface GuestPolicy {
   canSetDisplayName: boolean;
   editableFrameIds: string[];
   canEditOthers: boolean;
+  /** polls and dot votes (M9) */
+  canVote: boolean;
+  /** reactions (M9) */
+  canReact: boolean;
 }
 
 export interface Guest {
@@ -22,7 +26,13 @@ export interface User {
   email: string;
   displayName: string;
   isAdmin: boolean;
+  /** the screen's colours (M10, D72) */
+  theme?: ThemePref;
+  /** the address is confirmed (M10, D68) */
+  emailVerified?: boolean;
 }
+
+export type ThemePref = "system" | "light" | "dark";
 
 /** Site branding (M8, D62) */
 export interface Branding {
@@ -46,6 +56,8 @@ export interface ServerConfig {
   /** public board shown at "/" (D13) */
   topBoardSlug: string | null;
   branding?: Branding;
+  /** the server can send mail (M10, D68) */
+  mail?: boolean;
 }
 
 export interface Board {
@@ -245,6 +257,56 @@ export const boardApi = {
   saveSnapshot: (boardId: string, label: string) => call("POST", `/api/boards/${enc(boardId)}/snapshots`, { label }),
   restore: (boardId: string, id: string) =>
     call<{ restored: { removed: number; replaced: number; added: number } }>("POST", `/api/boards/${enc(boardId)}/snapshots/${enc(id)}/restore`),
+};
+
+// ---- M9: polls, reactions, dot votes, the server's clock ----
+
+export interface PollState {
+  closed: boolean;
+  /** option ids I voted for */
+  mine: string[];
+  voters: number;
+  /** null while the results are hidden from me */
+  counts: Record<string, number> | null;
+  /** voters' names per option (never for a secret ballot) */
+  names: Record<string, string[]> | null;
+}
+
+export type ReactionSummary = Record<string, { key: string; name: string }[]>;
+
+export interface DotVoteState {
+  session: {
+    id: string;
+    active: boolean;
+    perPerson: number;
+    maxPerWidget: number | null;
+    hideCounts: boolean;
+    frameId: string | null;
+    startedAt: string;
+    endedAt: string | null;
+  } | null;
+  counts?: Record<string, number> | null;
+  mine?: Record<string, number>;
+  left?: number;
+  voters?: number;
+}
+
+export const togetherApi = {
+  time: () => call<{ now: number }>("GET", "/api/time"),
+  poll: (boardId: string, widgetId: string) => call<PollState>("GET", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/votes`),
+  vote: (boardId: string, widgetId: string, optionId: string) => call<PollState>("PUT", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/votes`, { optionId }),
+  unvote: (boardId: string, widgetId: string, optionId: string) => call<PollState>("DELETE", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/votes/${enc(optionId)}`),
+  prunePoll: (boardId: string, widgetId: string) => call("POST", `/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/prune`),
+  pollCsvUrl: (boardId: string, widgetId: string) => appUrl(`/api/boards/${enc(boardId)}/polls/${enc(widgetId)}/export.csv`),
+  reactions: (boardId: string) => call<{ reactions: Record<string, ReactionSummary>; me: string | null }>("GET", `/api/boards/${enc(boardId)}/reactions`),
+  react: (boardId: string, widgetId: string, emoji: string, on: boolean) =>
+    call<{ widgetId: string; summary: ReactionSummary }>(on ? "PUT" : "DELETE", `/api/boards/${enc(boardId)}/reactions`, { widgetId, emoji }),
+  dotVotes: (boardId: string) => call<DotVoteState>("GET", `/api/boards/${enc(boardId)}/dot-votes`),
+  startDotVote: (boardId: string, o: { perPerson: number; maxPerWidget: number | null; hideCounts: boolean; frameId: string | null }) =>
+    call<DotVoteState>("POST", `/api/boards/${enc(boardId)}/dot-votes`, o),
+  endDotVote: (boardId: string) => call<DotVoteState>("PATCH", `/api/boards/${enc(boardId)}/dot-votes/current`, { action: "end" }),
+  clearDotVote: (boardId: string) => call<DotVoteState>("DELETE", `/api/boards/${enc(boardId)}/dot-votes/current`),
+  dot: (boardId: string, widgetId: string, add: boolean) => call<DotVoteState>(add ? "PUT" : "DELETE", `/api/boards/${enc(boardId)}/dot-votes/current/${enc(widgetId)}`),
 };
 
 export interface Actor {
@@ -477,7 +539,7 @@ export const templateDistApi = {
 
 export interface Notification {
   id: string;
-  kind: "mention" | "reply";
+  kind: "mention" | "reply" | "assigned";
   boardId: string;
   boardTitle: string;
   threadId: string;
@@ -499,3 +561,63 @@ export const notesApi = {
 };
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// ---- M10: settings, email, a site of several boards ----
+
+export interface MySettings {
+  email: string;
+  emailVerified: boolean;
+  notifyEmail: "instant" | "digest" | "off";
+  notifyExcerpt: boolean;
+  digestHour: number;
+  tz: string;
+  theme: ThemePref;
+  mailEnabled: boolean;
+  mutedBoards: { id: string; title: string }[];
+}
+
+export interface MailStatus {
+  enabled: boolean;
+  from: string;
+  waiting: number;
+  failed: number;
+  sentToday: number;
+  failures: { to: string; subject: string; error: string | null; at: string }[];
+  retrying: { to: string; subject: string; error: string | null; attempts: number }[];
+}
+
+export interface SiteBoard {
+  id: string;
+  title: string;
+  slug?: string | null;
+  depth: number;
+  ok: boolean;
+  reason?: "not_public" | "no_access";
+}
+
+export const settingsApi = {
+  get: () => call<MySettings>("GET", "/api/me/settings"),
+  put: (b: Partial<Omit<MySettings, "email" | "emailVerified" | "mailEnabled" | "mutedBoards">> & { unmute?: string[] }) => call<{ ok: true }>("PUT", "/api/me/settings", b),
+  sendVerify: () => call<{ ok: true }>("POST", "/api/me/email/verify"),
+  verify: (token: string) => call<{ ok: true; email: string }>("POST", `/api/email/verify/${enc(token)}`),
+  unsubscribeInfo: (token: string) => call<{ email: string; board: { title: string; muted: boolean } | null; allOff: boolean }>("GET", `/api/email/unsubscribe/${enc(token)}`),
+  unsubscribe: (token: string, scope: "board" | "all") => call<{ ok: true; scope: "board" | "all" }>("POST", `/api/email/unsubscribe/${enc(token)}`, { scope }),
+  forgot: (email: string) => call<{ ok: true }>("POST", "/api/auth/forgot", { email }),
+  mailStatus: () => call<MailStatus>("GET", "/api/admin/email"),
+  testMail: (to?: string) => call<{ ok: true; status: MailStatus }>("POST", "/api/admin/email/test", to ? { to } : {}),
+  siteBoards: (boardId: string) => call<{ boards: SiteBoard[]; max: number }>("GET", `/api/boards/${enc(boardId)}/site-boards`),
+  /** the zip of a site of several boards */
+  async staticSite(boardId: string, b: { boards: string[]; layout: "article" | "canvas"; name?: string }): Promise<Blob> {
+    const res = await fetch(appUrl(`/api/boards/${enc(boardId)}/static-site`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-hiroba": "1" },
+      body: JSON.stringify(b),
+    });
+    if (!res.ok) {
+      const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      throw new ApiError(res.status, j.error ?? "error", j.message ?? "書き出せませんでした");
+    }
+    return res.blob();
+  },
+};

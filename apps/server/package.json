@@ -20,6 +20,7 @@
     "fflate": "^0.8.4",
     "ical.js": "^2.2.1",
     "lib0": "^0.2.120",
+    "nodemailer": "^10.6.6",
     "openid-client": "^6.9.1",
     "pg": "^8.23.1",
     "sharp": "^0.35.6",
@@ -28,8 +29,11 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
+    "@types/smtp-server": "^3.5.13",
     "@types/ws": "^8.18.2",
-    "jose": "^6.3.1"
+    "jose": "^6.3.1",
+    "smtp-server": "^3.21.11"
   }
 }

@@ -23,6 +23,8 @@ import { bendFor, connectorBox, connectorGeometry, connectorPoints, endsBetween,
 import type { ConnectorEnd } from "@hiroba/shared";
 import { FONT_STACKS, insideShape, isHttpUrl } from "@hiroba/shared";
 import { brokenLink, openBoardLink } from "./board-links.ts";
+import { gridCss, isDarkBackground, parseBoardHref, snapTo } from "@hiroba/shared";
+import { useTheme } from "./theme.ts";
 import { copyFormat, pasteFormat } from "./format-painter.ts";
 
 export type Tool = "select" | "hand" | "pen" | WidgetType;
@@ -55,6 +57,10 @@ interface Props {
   onStats(s: { rendered: number; mode: "dom" | "canvas" }): void;
   /** the first copy of the board from the server has arrived (true at once for local boards) */
   loaded?: boolean;
+  /** this board's id: text links to it (D69) jump instead of opening it again */
+  boardId?: string;
+  /** align moves, resizes and new widgets to the board's grid (D71); Alt held: not */
+  snap?: boolean;
 }
 
 type Gesture =
@@ -70,6 +76,8 @@ type Gesture =
       moved: boolean;
       widgetId: string;
       ctrl: boolean;
+      /** a link in the text where the press began */
+      link?: string;
     }
   | { kind: "marquee"; sx: number; sy: number; add: boolean }
   | { kind: "ink"; pts: number[] }
@@ -80,11 +88,22 @@ type Gesture =
   | { kind: "bend"; id: string }
   | { kind: "resize"; id: string; sx: number; sy: number; ow: number; oh: number };
 
+/** The address of a link in a widget's text under the pointer (D69). */
+const linkAt = (t: EventTarget | null): string | undefined => (t instanceof Element ? (t.closest("a[data-href]")?.getAttribute("data-href") ?? undefined) : undefined);
+
 const CREATE_DEFAULTS: Partial<Record<WidgetType, Partial<WidgetData>>> = {
   sticky: { w: 160, h: 160, style: { fill: "#fde68a" }, text: "" },
   chat: { w: 340, h: 420, props: { title: "チャット" } },
   calendar: { w: 580, h: 480, props: { title: "カレンダー", view: "month" } },
   embed: { w: 480, h: 310, props: { url: "", mode: "card" } },
+  // M9 (D63〜D65)
+  todo: { w: 360, h: 320, props: { title: "チェックリスト" }, items: {} },
+  vote: {
+    w: 360,
+    h: 300,
+    props: { question: "", options: [{ id: "o1", label: "選択肢 1" }, { id: "o2", label: "選択肢 2" }], maxChoices: 1, anonymous: false, showResults: "always", closed: false },
+  },
+  timer: { w: 260, h: 260, props: { mode: "countdown", durationMs: 5 * 60_000, state: "idle", elapsedMs: 0 } },
   text: { w: 280, h: 120, style: { fontSize: 18 }, rich: "" },
   shape: { w: 160, h: 110, style: { fill: "#bfdbfe", stroke: "#334155" }, props: { shape: "rect" }, text: "" },
   frame: { w: 800, h: 500, props: { title: "新しいフレーム", showInToc: true }, style: {} },
@@ -199,6 +218,34 @@ export function BoardCanvas(p: Props) {
     }
   }, [camera, store]);
 
+  // ---- the board's background and grid (D71) ----
+  const bg = store.meta.background;
+  const { theme } = useTheme();
+  const darkCanvas = bg.color ? isDarkBackground(bg) : theme === "dark";
+  const look = useRef({ bg, theme });
+  look.current = { bg, theme };
+  /** The grid moves and scales with the board (it is drawn by the viewport's CSS background). */
+  const paintGrid = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const z = camera.zoom;
+    const { bg, theme } = look.current;
+    const g = gridCss(bg, z, theme === "dark");
+    vp.style.backgroundColor = bg.color ?? "";
+    vp.style.backgroundImage = g.backgroundImage ?? "none";
+    vp.style.backgroundSize = g.backgroundSize ?? "";
+    if (g.backgroundSize) {
+      const step = parseFloat(g.backgroundSize);
+      // dots sit in the middle of their tile: shift them onto the grid's crossings
+      const half = bg.pattern === "dots" ? step / 2 : 0;
+      const m = (v: number) => ((v % step) + step) % step;
+      vp.style.backgroundPosition = `${m(-camera.x * z - half)}px ${m(-camera.y * z - half)}px`;
+    }
+  }, [camera]);
+  useEffect(paintGrid, [paintGrid, bg.color, bg.pattern, bg.gridSize, theme]);
+  /** a value on the grid, when snapping is on and Alt is not held */
+  const snapped = (v: number, alt = false) => (pr.current.snap && !alt ? snapTo(v, look.current.bg.gridSize) : Math.round(v));
+
   const applyCamera = useCallback(() => {
     s.raf = 0;
     const world = worldRef.current;
@@ -206,6 +253,7 @@ export function BoardCanvas(p: Props) {
     const z = camera.zoom;
     world.style.transform = `translate(${-camera.x * z}px, ${-camera.y * z}px) scale(${z})`;
     world.style.setProperty("--iz", String(1 / z));
+    paintGrid();
     const bucket = 2 ** Math.ceil(Math.log2(z));
     setZoomBucket((b) => (b === bucket ? b : bucket));
     // mid zoom: cheaper painting (no shadows) while text is still readable
@@ -419,7 +467,7 @@ export function BoardCanvas(p: Props) {
     const d = CREATE_DEFAULTS[type] ?? {};
     const w = d.w ?? 160;
     const h = d.h ?? 160;
-    const id = store.create({ type, x: Math.round(wx - w / 2), y: Math.round(wy - h / 2), w, h, ...d } as WidgetData);
+    const id = store.create({ type, x: snapped(wx - w / 2), y: snapped(wy - h / 2), w, h, ...d } as WidgetData);
     p.setSelection(new Set([id]));
     p.setTool("select");
     if (TEXT_TYPES.has(type)) {
@@ -541,7 +589,7 @@ export function BoardCanvas(p: Props) {
             if (!from.id || !to.id) ends.set(id, { from, to });
           }
         }
-      s.gesture = { kind: "drag", sx: pt.x, sy: pt.y, origin, ends, moved: false, widgetId: wid, ctrl: e.ctrlKey || e.metaKey };
+      s.gesture = { kind: "drag", sx: pt.x, sy: pt.y, origin, ends, moved: false, widgetId: wid, ctrl: e.ctrlKey || e.metaKey, link: linkAt(e.target) };
       return;
     }
     // empty space
@@ -586,9 +634,13 @@ export function BoardCanvas(p: Props) {
         if (!g.moved && Math.hypot(pt.x - g.sx, pt.y - g.sy) < 4) return;
         g.moved = true;
         if (g.origin.size === 0 && g.ends.size === 0) return;
-        const shift = (e: ConnectorEnd): ConnectorEnd => (e.id ? e : { x: Math.round(e.x + dx), y: Math.round(e.y + dy) });
+        // snapping (D71): the widget under the pointer lands on the grid, the others keep their places around it
+        const lead = g.origin.get(g.widgetId) ?? [...g.origin.values()][0];
+        const sdx = lead && pr.current.snap && !e.altKey ? snapped(lead.x + dx) - lead.x : dx;
+        const sdy = lead && pr.current.snap && !e.altKey ? snapped(lead.y + dy) - lead.y : dy;
+        const shift = (e: ConnectorEnd): ConnectorEnd => (e.id ? e : { x: Math.round(e.x + sdx), y: Math.round(e.y + sdy) });
         s.pendingMove = [
-          ...[...g.origin].map(([id, o]): [string, Partial<WidgetData>] => [id, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }]),
+          ...[...g.origin].map(([id, o]): [string, Partial<WidgetData>] => [id, { x: Math.round(o.x + sdx), y: Math.round(o.y + sdy) }]),
           ...[...g.ends].map(([id, e]): [string, Partial<WidgetData>] => [id, { props: { ...store.widgets.get(id)!.props, from: shift(e.from), to: shift(e.to) } }]),
         ];
         requestAnimationFrame(flushMove); // at most one Yjs transaction per frame
@@ -639,8 +691,15 @@ export function BoardCanvas(p: Props) {
         break;
       }
       case "resize": {
-        const nw = Math.max(20, Math.round(g.ow + (pt.x - g.sx) / camera.zoom));
-        const nh = Math.max(20, Math.round(g.oh + (pt.y - g.sy) / camera.zoom));
+        let nw = Math.max(20, Math.round(g.ow + (pt.x - g.sx) / camera.zoom));
+        let nh = Math.max(20, Math.round(g.oh + (pt.y - g.sy) / camera.zoom));
+        const cur = store.widgets.get(g.id);
+        if (cur && pr.current.snap && !e.altKey) {
+          // the right and bottom edges on the grid
+          const grid = look.current.bg.gridSize;
+          nw = Math.max(grid, snapped(cur.x + nw) - cur.x);
+          nh = Math.max(grid, snapped(cur.y + nh) - cur.y);
+        }
         s.pendingMove = null;
         store.update(g.id, { w: nw, h: nh });
         break;
@@ -669,6 +728,14 @@ export function BoardCanvas(p: Props) {
         // buttons fire in view mode, for viewers, or with Ctrl/Cmd+click while editing
         if (w.type === "button" && (pr.current.viewMode || !pr.current.canEdit || g.ctrl)) {
           runAction(w.props.action as JumpTarget);
+          break;
+        }
+        // so do links in text (D69): web addresses open in a new tab, board links like a button's
+        if (g.link && (pr.current.viewMode || !pr.current.canEdit || g.ctrl)) {
+          const b = parseBoardHref(g.link);
+          if (!b) runAction({ kind: "openUrl", url: g.link });
+          else if (b.boardId === pr.current.boardId) b.widgetId && runAction({ kind: "jumpToWidget", widgetId: b.widgetId });
+          else runAction({ kind: "openBoard", ...b });
           break;
         }
         // double tap / double click to edit text
@@ -890,7 +957,7 @@ export function BoardCanvas(p: Props) {
         }
       }
       if (mod || e.altKey) return;
-      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector", e: "embed" };
+      const tools: Record<string, Tool> = { v: "select", h: "hand", p: "pen", n: "sticky", t: "text", r: "shape", b: "button", f: "frame", m: "chat", c: "calendar", l: "connector", e: "embed", k: "todo", o: "vote", w: "timer" };
       const tool = tools[e.key.toLowerCase()];
       if (tool) P.setTool(tool);
     };
@@ -916,7 +983,7 @@ export function BoardCanvas(p: Props) {
   return (
     <div
       ref={viewportRef}
-      className={`viewport tool-${p.tool}${p.pickTarget ? " picking" : ""}${p.viewMode ? " view-mode" : ""}`}
+      className={`viewport tool-${p.tool}${p.pickTarget ? " picking" : ""}${p.viewMode ? " view-mode" : ""}${darkCanvas ? " dark-canvas" : ""}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

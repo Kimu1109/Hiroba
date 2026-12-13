@@ -4,7 +4,7 @@
  * Paths inside the app ("/b/<id>", "/api/...") are written without it: these
  * helpers add it where a URL leaves the app (links, fetch, WebSocket, windows).
  */
-export const BASE = document.querySelector<HTMLMetaElement>('meta[name="hiroba-base"]')?.content.replace(/\/+$/, "") ?? "";
+export const BASE = typeof document === "undefined" ? "" : document.querySelector<HTMLMetaElement>('meta[name="hiroba-base"]')?.content.replace(/\/+$/, "") ?? "";
 
 /** "/api/x" -> "/hiroba/api/x". Leaves full URLs ("https://...", "data:") alone. */
 export const appUrl = (path: string) => (path.startsWith("/") && !path.startsWith("//") ? BASE + path : path);

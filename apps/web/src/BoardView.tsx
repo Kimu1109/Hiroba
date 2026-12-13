@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ALL_COLORS, embedFrameUrl, isHttpUrl, type JumpTarget, type WidgetData } from "@hiroba/shared";
 import { BoardCanvas, type CanvasApi, type Tool } from "./Canvas.tsx";
+import { BackgroundControls, useSnap } from "./components/BackgroundControls.tsx";
 import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
@@ -26,8 +27,11 @@ import { presentChannel, type PresentMessage } from "./present-channel.ts";
 import { CommentsLayer, CommentsPanel, pinAt, useComments } from "./components/Comments.tsx";
 import { usePlugins } from "./components/PluginWidget.tsx";
 import { Reflow } from "./components/Reflow.tsx";
+import { TogetherContext, TogetherStore } from "./together.tsx";
+import { DotVoteBar, DotVoteDialog, StickiesToChecklist, TimerEditor, TodoEditor, VoteEditor } from "./components/TogetherEditors.tsx";
 import { ICON, Ico, TOOL_ICONS, type IconType } from "./icons.tsx";
 import {
+  IconCircleDot,
   IconArrowBackUp,
   IconArrowForwardUp,
   IconArrowNarrowRight,
@@ -98,6 +102,9 @@ const TOOLS: ToolDef[] = [
   { t: "chat", label: "チャット", key: "M", icon: TOOL_ICONS.chat },
   { t: "calendar", label: "カレンダー", key: "C", icon: TOOL_ICONS.calendar },
   { t: "embed", label: "埋め込み", key: "E", icon: TOOL_ICONS.embed },
+  { t: "todo", label: "チェックリスト", key: "K", icon: TOOL_ICONS.todo },
+  { t: "vote", label: "投票", key: "O", icon: TOOL_ICONS.vote },
+  { t: "timer", label: "タイマー", key: "W", icon: TOOL_ICONS.timer },
 ];
 
 const COLORS = ["#e11d48", "#d97706", "#059669", "#0284c7", "#7c3aed", "#db2777", "#0d9488", "#4f46e5"];
@@ -195,6 +202,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [tool, setTool] = useState<Tool>("select");
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const isMemberEditor = board.role === "owner" || board.role === "editor";
+  const [snap, setSnap] = useSnap();
   const isGuest = board.role === "guest";
   const policy = board.guestPolicy;
   // guests edit public-edit boards when the owner allows it, once they have an identity
@@ -250,6 +258,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
       ready: () => store.widgets.size,
       run: (name: string, ms?: number) => runScenario(camera, store, name, ms, () => statsRef.current),
       stats: () => statsRef.current,
+      widgets: () => [...store.widgets.values()].map((w) => ({ id: w.id, type: w.type, x: w.x, y: w.y, w: w.w, h: w.h })),
     };
   }, [camera, store]);
 
@@ -317,6 +326,18 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     () => ({ boardId: board.id, role: board.role, user, guest: guest ?? null, guestPolicy: board.guestPolicy, canEdit, online: !bench, onEvent: session.onEvent }),
     [board.id, board.role, user, guest, board.guestPolicy, canEdit, bench, session],
   );
+
+  // ---- M9: reactions and dot votes (D66・D67) ----
+  const canReact = !!user || (isGuest && !!guest && policy.canReact);
+  const canVote = !!user || (isGuest && !!guest && policy.canVote);
+  const together = useMemo(() => new TogetherStore(board.id, canReact, canVote, !bench), [board.id, canReact, canVote, bench, session]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void together.load();
+    return session.onEvent((e) => together.onEvent(e));
+  }, [together, session]);
+  const reactionsOn = store.meta.reactions && !bench;
+  const togetherCtx = useMemo(() => ({ store: together, reactionsOn, frames: (id: string) => store.widgets.get(id) }), [together, reactionsOn, store]);
+  const [dotDialog, setDotDialog] = useState(false);
 
   // ---- draft mode (D11): edits since the last "公開する" ----
   const canPublish = !bench && board.publishMode === "draft" && !board.publishedView && isMemberEditor && !publicMode;
@@ -492,6 +513,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
 
   return (
     <BoardContext.Provider value={boardCtx}>
+    <TogetherContext.Provider value={togetherCtx}>
     <div className={`app${present !== null ? " presenting" : ""}${commentsOpen ? " commenting" : ""}`}>
       {reflow && (
         <Reflow store={store} assetsUrl={config?.assetsUrl ?? ""} onOpenUrl={(url) => window.open(url, "_blank", "noopener,noreferrer")} />
@@ -515,6 +537,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         loaded={status !== "connecting"}
         assetsUrl={config?.assetsUrl ?? ""}
         onFiles={canEdit && !viewMode && canAddImages ? insertImages : undefined}
+        boardId={board.id}
+        snap={snap && canEdit && !viewMode}
       />
       <input
         ref={fileRef}
@@ -611,6 +635,17 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <Ico icon={IconMessageDots} />
             <span className="long">コメント</span>
             {comments.unread > 0 && <span className="unread">{comments.unread}</span>}
+          </button>
+        )}
+        {!bench && !publicMode && user && isMemberEditor && !reflow && (
+          <button
+            className="history-btn"
+            onClick={() => (together.dot.session?.active ? setToast({ text: "ドット投票はすでに始まっています" }) : setDotDialog(true))}
+            title="ドット投票 (持ち点を付箋などに配って選ぶ)"
+            aria-label="ドット投票"
+          >
+            <Ico icon={IconCircleDot} />
+            <span className="long">ドット投票</span>
           </button>
         )}
         {slides.length > 0 && !reflow && (
@@ -775,6 +810,18 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           </button>
         </div>
       )}
+      {!bench && present === null && !reflow && (
+        <DotVoteBar
+          boardId={board.id}
+          store={store}
+          canManage={!!user && isMemberEditor}
+          onJump={(id) => {
+            setSelection(new Set([id]));
+            apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: id });
+          }}
+        />
+      )}
+      {dotDialog && <DotVoteDialog boardId={board.id} frames={[...store.widgets.values()].filter((w) => w.type === "frame")} onClose={() => setDotDialog(false)} />}
       {minimapOpen && <Minimap store={store} camera={camera} />}
       {tocOpen && (
         <Toc
@@ -796,6 +843,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         <button className={minimapOpen ? "on" : ""} onClick={() => setMinimapOpen((o) => !o)} aria-label="ミニマップ" title="ミニマップ">
           <Ico icon={IconMap} />
         </button>
+        {canEdit && !viewMode && (
+          <>
+            <span className="zoombar-sep" />
+            <BackgroundControls store={store} canChange={isMemberEditor && !publicMode} snap={snap} setSnap={setSnap} />
+          </>
+        )}
         <span className="zoombar-sep" />
         <button onClick={() => camera.zoomAt(camera.viewW / 2, camera.viewH / 2, 0.8)} aria-label="縮小" title="縮小 (-)">
           <Ico icon={IconMinus} />
@@ -815,7 +868,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           </div>
           <StyleEditor store={store} selected={selected.filter(mayChange)} />
           {selected.some((w) => w.type === "shape" && mayChange(w)) && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape" && mayChange(w))} />}
-          {richEditor && one?.type === "text" && <RichTools editor={richEditor} />}
+          {richEditor && one?.type === "text" && <RichTools editor={richEditor} boardId={bench ? undefined : board.id} />}
           {selected.some((w) => w.type === "connector" && mayChange(w)) && <ConnectorEditor store={store} lines={selected.filter((w) => w.type === "connector" && mayChange(w))} />}
           {(one?.type === "chat" || one?.type === "calendar") && (
             <label className="row">
@@ -824,6 +877,12 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             </label>
           )}
           {one?.type === "embed" && <EmbedEditor w={one} store={store} embedHosts={config?.embedHosts ?? []} />}
+          {one?.type === "todo" && mayChange(one) && <TodoEditor w={one} store={store} />}
+          {one?.type === "vote" && mayChange(one) && <VoteEditor w={one} store={store} boardId={board.id} />}
+          {one?.type === "timer" && mayChange(one) && <TimerEditor w={one} store={store} />}
+          {selected.length > 0 && selected.every((w) => w.type === "sticky") && (
+            <StickiesToChecklist stickies={selected} store={store} onDone={(id) => setSelection(new Set([id]))} />
+          )}
           {one?.type === "frame" && (
             <>
               <label className="row">
@@ -930,6 +989,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             images: [...new Set([...store.widgets.values()].filter((w) => w.type === "image" && /^\/assets\/[0-9a-f]{64}$/.test(String(w.props.src))).map((w) => String(w.props.src)))].slice(0, 24),
             ogImage: typeof store.doc.getMap("meta").get("ogImage") === "string" ? (store.doc.getMap("meta").get("ogImage") as string) : undefined,
             setOgImage: (src) => store.setMeta("ogImage", src ?? null),
+            reactions: store.meta.reactions,
+            setReactions: (on) => store.setMeta("reactions", on),
           }}
         />
       )}
@@ -941,6 +1002,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         </div>
       )}
     </div>
+    </TogetherContext.Provider>
     </BoardContext.Provider>
   );
 }
@@ -1084,7 +1146,7 @@ function Hud({ stats, total, camera }: { stats: { rendered: number; mode: string
 
 const statusLabel = (s: SyncStatus) => ({ local: "ローカル", connecting: "接続中…", synced: "保存済み", offline: "オフライン", published: "公開中の版" })[s];
 export const typeLabel = (t: string) =>
-  (({ sticky: "付箋", text: "テキスト", shape: "図形", image: "画像", button: "ボタン", frame: "フレーム", ink: "手描き", connector: "矢印", chat: "チャット", calendar: "カレンダー", embed: "埋め込み" }) as Record<string, string>)[t] ?? t;
+  (({ sticky: "付箋", text: "テキスト", shape: "図形", image: "画像", button: "ボタン", frame: "フレーム", ink: "手描き", connector: "矢印", chat: "チャット", calendar: "カレンダー", embed: "埋め込み", todo: "チェックリスト", vote: "投票", timer: "タイマー", plugin: "プラグイン" }) as Record<string, string>)[t] ?? t;
 
 /** Inspector for an embed widget: change the link, and card / player when the link can be framed. */
 function EmbedEditor({ w, store, embedHosts }: { w: WidgetData; store: Session["store"]; embedHosts: string[] }) {
