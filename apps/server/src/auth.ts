@@ -48,28 +48,27 @@ export class Auth {
   constructor(private readonly db: Db) {}
 
   async signup(email: string, password: string, displayName: string): Promise<User> {
-    const passwordHash = await hash(password, ARGON);
-    // the first account on an instance becomes its administrator
+    return this.createUser(email, displayName, { password });
+  }
+
+  /** An account that signs in elsewhere (OIDC): no password until its owner sets one. */
+  async createExternalUser(email: string, displayName: string): Promise<User> {
+    return this.createUser(email, displayName);
+  }
+
+  /**
+   * A new account. Without a password it has none ("!") until its owner uses a
+   * set-up link. The first account on an instance becomes its administrator;
+   * `admin: true` makes any account one (the server's command line).
+   */
+  async createUser(email: string, displayName: string, opts: { password?: string; admin?: boolean } = {}): Promise<User> {
+    const passwordHash = opts.password === undefined ? "!" : await hash(opts.password, ARGON);
     return this.db.tx(async (q) => {
       const [{ n }] = (await q.query<{ n: string }>("SELECT count(*)::text AS n FROM users")) as [{ n: string }];
       const rows = await q.query<UserRow>(
         `INSERT INTO users (id, email, display_name, password_hash, is_admin) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (email) DO NOTHING RETURNING *`,
-        [newId(), email, displayName, passwordHash, n === "0"],
-      );
-      if (!rows[0]) throw new AuthError("email_taken");
-      return toUser(rows[0]);
-    });
-  }
-
-  /** An account that signs in elsewhere (OIDC): no password until its owner sets one. */
-  async createExternalUser(email: string, displayName: string): Promise<User> {
-    return this.db.tx(async (q) => {
-      const [{ n }] = (await q.query<{ n: string }>("SELECT count(*)::text AS n FROM users")) as [{ n: string }];
-      const rows = await q.query<UserRow>(
-        `INSERT INTO users (id, email, display_name, password_hash, is_admin) VALUES ($1, $2, $3, '!', $4)
-         ON CONFLICT (email) DO NOTHING RETURNING *`,
-        [newId(), email, displayName, n === "0"],
+        [newId(), email, displayName, passwordHash, n === "0" || !!opts.admin],
       );
       if (!rows[0]) throw new AuthError("email_taken");
       return toUser(rows[0]);

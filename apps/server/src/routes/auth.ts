@@ -7,8 +7,8 @@ import { fail, parse, requireUser } from "../http.ts";
 import type { Db } from "../db.ts";
 import { sha256 } from "../ids.ts";
 
-const email = z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+$/, "invalid email");
-const password = z.string().min(8, "8文字以上").max(200);
+export const email = z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+$/, "invalid email");
+export const password = z.string().min(8, "8文字以上").max(200);
 
 export function authRoutes(app: FastifyInstance, auth: Auth, config: Config, db: Db, topBoardSlug: () => Promise<string | null>, allowSignup: () => Promise<boolean>, onUserLoggedOutEverywhere: (userId: string) => void) {
   /** A valid invite link lets its holder create an account even when signup is closed. */

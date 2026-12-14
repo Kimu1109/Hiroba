@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
-    "start": "tsx --env-file-if-exists=../../.env src/main.ts"
+    "start": "tsx --env-file-if-exists=../../.env src/main.ts",
+    "cli": "tsx --env-file-if-exists=../../.env src/cli.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

@@ -83,6 +83,33 @@ PUBLIC_URL=https://example.com/hiroba
 - 新規登録は既定で閉じています。招待リンクを受け取った人は、そのリンクから登録できます。誰でも登録できるようにするには `.env` で `ALLOW_SIGNUP=true` にするか、管理画面 (`/admin` → 設定) で切り替えます。管理画面からユーザーを追加し、パスワード設定リンクを渡すこともできます。
 - 手元で試すだけなら `HIROBA_DOMAIN=localhost` で動きます (ブラウザに証明書の警告が出ます)。
 
+### コマンドでユーザーを作る
+
+ログインせずに、サーバー上のコマンドでアカウントを作れます (最初の管理者を作るときや、管理者のパスワードを忘れたときなど)。
+
+```bash
+docker compose exec app node --import tsx apps/server/src/cli.ts user create --email you@example.com --name 名前 --admin
+```
+
+- パスワード設定リンク (24 時間有効、1 回だけ) が表示されるので、本人に渡します。`PUBLIC_URL` (`HIROBA_DOMAIN`) のアドレスで出ます
+- その場でパスワードを決めるときは `--password-stdin` を付け、標準入力から渡します (`docker compose exec -T app ...` とし、`-T` を付けます)
+- `--admin` を付けると管理者になります。付けなくても、最初のアカウントは管理者になります。`--name` を省くと、メールアドレスの @ より前が表示名になります
+- **1 コンテナ構成 (`docker-compose.lite.yml`)** では、サーバーが動いている間は内蔵データベースに書き込めません。止めてから実行します:
+
+```bash
+docker compose stop app
+```
+
+```bash
+docker compose run --rm app node --import tsx apps/server/src/cli.ts user create --email you@example.com --admin
+```
+
+```bash
+docker compose start app
+```
+
+- 開発中は `npm run cli -w @hiroba/server -- user create --email ...` でも実行できます
+
 ### 任意の設定
 
 `.env` に書いて `docker compose up -d` で反映します。詳しくは `.env.example` のコメントを見てください。
