@@ -16,7 +16,7 @@ beforeAll(async () => {
   await viewer.signup("viewer");
   await editor.signup("editor");
   boardId = (await owner.req("POST", "/api/boards", { title: "部会, 2026" })).json.board.id;
-  for (const [c, role] of [[viewer, "viewer"], [editor, "editor"]] as const) {
+  for (const [c, role] of [[viewer, "participant"], [editor, "editor"]] as const) {
     const inv = await owner.req("POST", `/api/boards/${boardId}/invites`, { role });
     await c.req("POST", `/api/invites/${inv.json.invite.url.split("/invite/")[1]}/accept`);
   }

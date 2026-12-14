@@ -94,7 +94,7 @@ export function ChatWidget({ w }: { w: WidgetData }) {
   const meId = board?.user?.id ?? board?.guest?.id;
   const canDelete = (m: ChatMessage) => !!meId && (m.userId === meId || board?.role === "owner");
   // members post; guests post on public-edit boards when the owner allows it
-  const canPost = !!board?.user || (!!board?.guest && board.guestPolicy.canChat);
+  const canPost = !!board?.canChat;
 
   return (
     <div className="chat">

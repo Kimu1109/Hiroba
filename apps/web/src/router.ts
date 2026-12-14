@@ -9,6 +9,8 @@ export function navigate(to: string, opts: { replace?: boolean } = {}) {
   if (opts.replace) history.replaceState(null, "", appUrl(to));
   else history.pushState(null, "", appUrl(to));
   listeners.forEach((l) => l());
+  // the open board follows a new "#…" (a notification for the board on screen)
+  window.dispatchEvent(new Event("hiroba:navigate"));
 }
 
 export function usePath(): string {

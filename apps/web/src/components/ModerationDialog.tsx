@@ -285,7 +285,7 @@ export function ModerationDialog({
 
 /** Duplicate the board, or offer it to everyone on this server as a template (M4). */
 function TemplateBox({ boardId }: { boardId: string }) {
-  const [state, setState] = useState<{ shared: boolean; description: string } | null>(null);
+  const [state, setState] = useState<{ shared: boolean; description: string; includeReplies: boolean } | null>(null);
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -295,12 +295,12 @@ function TemplateBox({ boardId }: { boardId: string }) {
       (e) => setError(errorMessage(e)),
     );
   }, [boardId]);
-  const save = async (shared: boolean) => {
+  const save = async (shared: boolean, includeReplies = state?.includeReplies ?? false) => {
     const before = state;
-    setState({ shared, description: shared ? description : "" }); // optimistic: the box flips at once
+    setState({ shared, description: shared ? description : "", includeReplies: shared && includeReplies }); // optimistic: the box flips at once
     setError("");
     try {
-      await templatesApi.setShared(boardId, shared, description);
+      await templatesApi.setShared(boardId, shared, description, shared && includeReplies);
     } catch (e) {
       setState(before);
       setError(errorMessage(e));
@@ -325,7 +325,7 @@ function TemplateBox({ boardId }: { boardId: string }) {
         <Ico icon={IconCopy} />
         このボードを複製
       </button>
-      <p className="small muted">部品と画像をコピーした新しい非公開ボードを作ります (チャットと予定はコピーしません)。</p>
+      <p className="small muted">部品と画像と返信をコピーした新しい非公開ボードを作ります (チャットと予定はコピーしません)。</p>
       {state && (
         <div className="template-share">
           <label className="row">
@@ -337,6 +337,12 @@ function TemplateBox({ boardId }: { boardId: string }) {
             <label className="field">
               説明
               <input value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} onBlur={() => description !== state.description && void save(true)} />
+            </label>
+          )}
+          {state.shared && (
+            <label className="row">
+              <input type="checkbox" checked={state.includeReplies} onChange={(e) => void save(true, e.target.checked)} />
+              返信を含める (メンバーだけの返信は入りません)
             </label>
           )}
           {state.shared && (

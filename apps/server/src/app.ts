@@ -36,7 +36,8 @@ import { embedRoutes } from "./routes/embed.ts";
 import { transferRoutes } from "./routes/transfer.ts";
 import { oidcRoutes } from "./routes/oidc.ts";
 import { templateRoutes } from "./routes/templates.ts";
-import { commentRoutes } from "./routes/comments.ts";
+import { replyRoutes } from "./routes/replies.ts";
+import { migrateComments } from "./comment-migration.ts";
 import { publishRoutes } from "./routes/publish.ts";
 import { pluginRoutes } from "./routes/plugins.ts";
 import { notificationRoutes } from "./routes/notifications.ts";
@@ -80,6 +81,9 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
     rewriteUrl: (req) => stripBase(req.url ?? "/", config.basePath),
   });
   if (applied.length) app.log.info({ applied }, "database migrated");
+  // D78: comments become members-only replies (once; before any board is opened)
+  const movedComments = await migrateComments(db);
+  if (movedComments) app.log.info({ replies: movedComments }, "comments moved to replies");
 
   const sync = createSync(db, auth, guests, secrets, (msg, extra) => app.log.warn(extra ?? {}, msg));
   const mailer = new Mailer(db, config, secrets, (msg, extra) => app.log.warn(extra ?? {}, msg));
@@ -157,7 +161,8 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   authRoutes(app, auth, config, db, async () => (await pages.topBoard())?.slug ?? null, allowSignupFrom(db, config), (id) => sync.closeUserEverywhere(id));
   adminRoutes(app, db, auth, sync, config);
   guestRoutes(app, guests, secrets, config);
-  moderationRoutes(app, db, sync, secrets);
+  const replies = replyRoutes(app, db, sync, secrets, config);
+  moderationRoutes(app, db, sync, secrets, replies);
   boardRoutes(app, db, sync, config, secrets);
   assetRoutes(app, db, config);
   historyRoutes(app, db, sync);
@@ -169,7 +174,6 @@ export async function buildServer(config: Config): Promise<HirobaServer> {
   const archives = transferRoutes(app, db, sync, config);
   templateCatalogRoutes(app, db, config, archives);
   templateRoutes(app, db, sync);
-  commentRoutes(app, db, sync, secrets);
   publishRoutes(app, db, sync, secrets);
   pluginRoutes(app, db, config);
   notificationRoutes(app, db);

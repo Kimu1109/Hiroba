@@ -31,6 +31,8 @@ export function Toc({
   canReorder = false,
   onPresent,
   boardId,
+  newReplies,
+  onReplies,
 }: {
   boardId?: string;
   store: BoardStore;
@@ -38,6 +40,9 @@ export function Toc({
   onClose(): void;
   canReorder?: boolean;
   onPresent?(index: number): void;
+  /** new replies since the last visit (M11, D77), and where to see them */
+  newReplies?: number;
+  onReplies?(): void;
 }) {
   const frames = tocFrames(store);
   const custom = frames.some((f) => typeof f.props.presentationOrder === "number");
@@ -59,6 +64,11 @@ export function Toc({
     <nav className="toc" aria-label="目次">
       <div className="row-between">
         <strong>目次</strong>
+        {!!newReplies && (
+          <button className="small toc-new" onClick={onReplies}>
+            新しい返信 {newReplies}
+          </button>
+        )}
         <button className="ghost" onClick={onClose} aria-label="閉じる">
           <Ico icon={IconX} />
         </button>

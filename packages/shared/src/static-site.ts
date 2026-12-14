@@ -21,6 +21,7 @@ import { getMetaMap, getWidgetsMap, widgetToJSON, type ConnectorEnd, type JumpTa
 import { orderFrames } from "./outline.ts";
 import { gridCss, isDarkBackground, readBackground } from "./background.ts";
 import { parseBoardHref, splitLinks } from "./links.ts";
+import { replyFill, replyProps, withoutReplies, withReplyPlaces } from "./replies.ts";
 
 export interface StaticEvent {
   title: string;
@@ -51,6 +52,8 @@ export interface StaticOptions {
   boardId?: string;
   /** part of a site of several boards (M10, D70): the link back to the site's front page, and the site's name */
   home?: { href: string; name: string };
+  /** sticky-note replies (M11, D75): shown unless the board hides them (false) */
+  replies?: boolean;
 }
 
 /** "mm:ss" or "h:mm:ss" */
@@ -170,6 +173,7 @@ section{max-width:1200px;margin:16px auto 40px;padding:0 16px}section>h2{font-si
 a.btn{display:flex;align-items:center;justify-content:center;border-radius:10px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;padding:0 12px;text-align:center}
 .inner-frame{border:1px dashed #94a3b8;border-radius:8px;background:rgba(0,0,0,.03)}.inner-frame>span{position:absolute;top:-1.6em;left:0;font-size:13px;color:#475569}
 .live{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:10px 12px;font-size:14px;overflow:auto}.live h4{margin:0 0 6px}.live ul{margin:0;padding-left:1.2em}.live ul.todo,.live ul.vote{list-style:none;padding:0}.todo li.done{color:#64748b;text-decoration:line-through}.vote li{position:relative;padding:2px 0}.vote .bar{display:block;height:4px;background:#0284c7;border-radius:2px}.timer .t{font-size:2.4em;font-variant-numeric:tabular-nums;text-align:center}.muted{color:#64748b}
+.reply{border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.18);padding:6px 10px;font-size:13px;line-height:19px;overflow:hidden;display:flex;flex-direction:column;gap:4px;color:#1e293b}.reply.deleted{background:#f1f5f9;color:#64748b}.reply .rtext{white-space:pre-wrap;word-break:break-word}.reply .rimgs{display:flex;gap:4px}.reply .rimgs img{width:40px;height:60px;object-fit:cover;border-radius:3px;flex:1;min-width:0}.reply .rcard{display:flex;flex-direction:column;background:rgba(255,255,255,.7);border-radius:4px;padding:4px 6px;color:inherit;text-decoration:none;font-size:12px}.reply .rcard img{width:100%;height:60px;object-fit:cover}.reply .rby{margin-top:auto;font-size:11px;color:#475569}
 .card{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;display:flex;flex-direction:column;gap:4px;color:inherit;text-decoration:none}
 iframe{border:0;width:100%;height:100%;border-radius:12px}
 svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
@@ -240,6 +244,12 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
       /* skip anything unreadable */
     }
   });
+  // replies (D74): attached ones in their column next to what they answer; none when the board hides them
+  {
+    const placed = o.replies === false ? withoutReplies(all) : withReplyPlaces(all);
+    all.clear();
+    for (const [k, w] of placed) all.set(k, w);
+  }
   const images = new Set<string>();
   // fonts on the page: the board's default (or ゴシック) for everything, plus each widget's own
   const fontUse = new Map<FontKind, boolean>([[boardFont ?? "sans", false]]);
@@ -387,6 +397,39 @@ export function renderStaticSite(doc: Y.Doc, o: StaticOptions): { html: string; 
           return `<div class="w" style="${box}"><iframe src="${esc(frame)}" title="${esc(url)}" loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" allow="fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
         const href = safeHref(url);
         return href ? `<a class="w card" style="${box}" href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank"><strong>${esc(new URL(href).hostname)}</strong><span class="muted">${esc(href)}</span></a>` : "";
+      }
+      case "reply": {
+        const p = replyProps(w);
+        if (p.deleted) return `<div class="w reply deleted" style="${box}">(削除された返信)</div>`;
+        const imgs = (p.images ?? [])
+          .map((h) => {
+            const src = `/assets/${h}`;
+            const path = /^[0-9a-f]{64}$/.test(h) ? o.imagePath(src) : null;
+            if (!path) return "";
+            if (path !== src) images.add(src);
+            return `<img src="${esc(path)}" alt="" loading="lazy">`;
+          })
+          .join("");
+        let card = "";
+        if (p.link?.boardId) {
+          const h = jumpHref({ kind: "openBoard", boardId: p.link.boardId, ...(p.link.widgetId ? { widgetId: p.link.widgetId } : {}) });
+          card = h ? `<a class="rcard" href="${esc(h)}">${esc(p.link.title || "ボード")}</a>` : "";
+        } else if (p.link) {
+          const href = safeHref(p.link.url);
+          let thumb = "";
+          if (p.link.imageAssetId && /^[0-9a-f]{64}$/.test(p.link.imageAssetId)) {
+            const src = `/assets/${p.link.imageAssetId}`;
+            const path = o.imagePath(src);
+            if (path) {
+              if (path !== src) images.add(src);
+              thumb = `<img src="${esc(path)}" alt="" loading="lazy">`;
+            }
+          }
+          card = href ? `<a class="rcard" href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank">${thumb}<strong>${esc(p.link.title || p.link.siteName || href)}</strong><span>${esc(p.link.siteName ?? "")}</span></a>` : "";
+        }
+        const when = new Date(w.createdAt);
+        const date = `${when.getMonth() + 1}/${when.getDate()}`;
+        return `<div class="w reply" style="${box};background:${replyFill(p.color)}"><div class="rtext">${linkText(p.text)}</div>${imgs ? `<div class="rimgs">${imgs}</div>` : ""}${card}<div class="rby">${esc(p.author?.name ?? "")} · ${date}${p.editedAt ? " (編集済み)" : ""}</div></div>`;
       }
       default:
         return "";

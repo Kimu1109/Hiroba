@@ -15,18 +15,27 @@ import { atLeast, boardAccess, type BoardRow } from "../access.ts";
 import { fail, parse, requireUser } from "../http.ts";
 import { newId } from "../ids.ts";
 import { boardJson } from "./boards.ts";
+import { adoptReplies, adoptRows, dropReplies, widgetsOf } from "../reply-copies.ts";
 
 const title = z.string().trim().min(1).max(120);
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
 export function templateRoutes(app: FastifyInstance, db: Db, sync: Sync) {
   /** Make a new private board holding `doc`; images it shows are linked to it. */
-  async function createBoard(ownerId: string, boardTitle: string, doc: Y.Doc, assetsFrom?: string) {
+  async function createBoard(ownerId: string, boardTitle: string, doc: Y.Doc, assetsFrom?: string, members?: Y.Doc) {
     const id = newId();
+    // replies come along as imported (M11, D74): the author keeps only the name
+    const all = widgetsOf(doc, ...(members ? [members] : []));
+    const adopted = adoptReplies(doc);
+    const adoptedMembers = members ? adoptReplies(members) : [];
+    for (const r of [...adopted, ...adoptedMembers]) all.set(r.id, r);
     const state = Y.encodeStateAsUpdate(doc);
     const b = await db.tx(async (q) => {
       const [row] = await q.query<BoardRow>("INSERT INTO boards (id, owner_id, title) VALUES ($1, $2, $3) RETURNING *", [id, ownerId, boardTitle]);
       await q.query("INSERT INTO board_docs (board_id, state, updated_at) VALUES ($1, $2, now())", [id, Buffer.from(state)]);
+      if (members && adoptedMembers.length) await q.query("INSERT INTO board_member_docs (board_id, state, updated_at) VALUES ($1, $2, now())", [id, Buffer.from(Y.encodeStateAsUpdate(members))]);
+      await adoptRows(q, id, adopted, "board", all);
+      await adoptRows(q, id, adoptedMembers, "members", all);
       if (assetsFrom) await q.query("INSERT INTO board_assets (board_id, hash) SELECT $1, hash FROM board_assets WHERE board_id = $2 ON CONFLICT DO NOTHING", [id, assetsFrom]);
       return row!;
     });
@@ -34,8 +43,8 @@ export function templateRoutes(app: FastifyInstance, db: Db, sync: Sync) {
   }
 
   /** A clean copy of a board's current document (no edit history). */
-  async function copyDoc(boardId: string) {
-    const src = docFromState(await sync.currentState(boardId));
+  async function copyDoc(boardId: string, members = false) {
+    const src = members ? await sync.membersDoc(boardId) : docFromState(await sync.currentState(boardId));
     const doc = new Y.Doc();
     getWidgetsMap(doc);
     getMetaMap(doc);
@@ -67,7 +76,10 @@ export function templateRoutes(app: FastifyInstance, db: Db, sync: Sync) {
     // a board offered as a template (whatever its visibility: its owner chose to share the layout)
     const src = await db.one<BoardRow>("SELECT * FROM boards WHERE id = $1 AND template_at IS NOT NULL AND deleted_at IS NULL", [body.template]);
     if (!src) fail(404, "not_found", "テンプレートが見つかりません");
-    return { board: await createBoard(user.id, body.title ?? src!.title, await copyDoc(src!.id), src!.id) };
+    // replies only when the template's owner chose to include them (never members-only ones, D74)
+    const doc = await copyDoc(src!.id);
+    if (!src!.template_replies) dropReplies(doc);
+    return { board: await createBoard(user.id, body.title ?? src!.title, doc, src!.id) };
   });
 
   app.post("/api/boards/:id/duplicate", async (req) => {
@@ -76,19 +88,20 @@ export function templateRoutes(app: FastifyInstance, db: Db, sync: Sync) {
     const a = await boardAccess(db, id, user.id);
     if (!a) fail(404, "not_found");
     if (!atLeast(a!.role, "editor")) fail(403, "forbidden", "複製できるのは編集者とオーナーです");
-    return { board: await createBoard(user.id, `${a!.board.title} のコピー`.slice(0, 120), await copyDoc(id), id) };
+    // a duplicate takes everything, members-only replies included (D74)
+    return { board: await createBoard(user.id, `${a!.board.title} のコピー`.slice(0, 120), await copyDoc(id), id, a!.member ? await copyDoc(id, true) : undefined) };
   });
 
   app.put("/api/boards/:id/template", async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
-    const body = parse(z.object({ shared: z.boolean(), description: z.string().trim().max(300).default("") }), req.body);
+    const body = parse(z.object({ shared: z.boolean(), description: z.string().trim().max(300).default(""), includeReplies: z.boolean().default(false) }), req.body);
     const a = await boardAccess(db, id, user.id);
     if (!a) fail(404, "not_found");
     if (a!.role !== "owner" && !user.isAdmin) fail(403, "forbidden", "テンプレートにできるのはオーナーです");
     await db.query(
-      "UPDATE boards SET template_at = CASE WHEN $2 THEN COALESCE(template_at, now()) ELSE NULL END, template_description = $3 WHERE id = $1",
-      [id, body.shared, body.shared ? body.description : ""],
+      "UPDATE boards SET template_at = CASE WHEN $2 THEN COALESCE(template_at, now()) ELSE NULL END, template_description = $3, template_replies = $4 WHERE id = $1",
+      [id, body.shared, body.shared ? body.description : "", body.shared && body.includeReplies],
     );
     return { ok: true };
   });
@@ -98,7 +111,7 @@ export function templateRoutes(app: FastifyInstance, db: Db, sync: Sync) {
     const { id } = parse(idParam, req.params);
     const a = await boardAccess(db, id, user.id);
     if (!a || (a.role !== "owner" && !user.isAdmin)) fail(404, "not_found");
-    const r = await db.one<{ template_at: Date | null; template_description: string }>("SELECT template_at, template_description FROM boards WHERE id = $1", [id]);
-    return { shared: !!r?.template_at, description: r?.template_description ?? "" };
+    const r = await db.one<{ template_at: Date | null; template_description: string; template_replies: boolean }>("SELECT template_at, template_description, template_replies FROM boards WHERE id = $1", [id]);
+    return { shared: !!r?.template_at, description: r?.template_description ?? "", includeReplies: !!r?.template_replies };
   });
 }

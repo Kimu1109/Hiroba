@@ -22,7 +22,7 @@ import {
   type Visibility,
   type WidgetData,
 } from "@hiroba/shared";
-import { attachedIds, connectorBounds, connectorBox } from "@hiroba/shared";
+import { attachedIds, connectorBounds, connectorBox, layoutReplies, type ReplyFold, type ReplyLayout } from "@hiroba/shared";
 
 export interface Rect {
   x: number;
@@ -42,6 +42,8 @@ interface Entry {
 type Listener = () => void;
 
 export const LOCAL_ORIGIN = { source: "local-ui" };
+/** edits of the members' document (M11, D78): not undoable */
+export const MEMBERS_ORIGIN = { source: "local-ui-members" };
 
 export class BoardStore {
   readonly widgets = new Map<string, WidgetData>();
@@ -64,10 +66,17 @@ export class BoardStore {
     const ymap = getWidgetsMap(doc);
     this.undo = new Y.UndoManager([ymap], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 400 });
     this.loadAll();
-    ymap.observeDeep((events) => {
+    this.observe(doc);
+    getMetaMap(doc).observe(() => this.emit());
+  }
+
+  /** Watch a document's widgets: changed ids are refreshed from it. */
+  private observe(doc: Y.Doc) {
+    const ymap = getWidgetsMap(doc);
+    const handler = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
       const ids = new Set<string>();
       for (const ev of events) {
-        if (ev.target === ymap) {
+        if (ev.target === (ymap as unknown)) {
           ev.changes.keys.forEach((_c, k) => ids.add(k));
         } else {
           // nested change: find the widget map that contains it
@@ -76,9 +85,42 @@ export class BoardStore {
           if (t._item?.parentSub) ids.add(t._item.parentSub);
         }
       }
-      this.refresh(ids);
-    });
-    getMetaMap(doc).observe(() => this.emit());
+      this.refresh(ids, doc);
+    };
+    ymap.observeDeep(handler);
+    return () => ymap.unobserveDeep(handler);
+  }
+
+  // ---- the members' document (M11, D78): members-only replies, shown with the board's widgets ----
+  private members: Y.Doc | null = null;
+  private unobserveMembers: (() => void) | null = null;
+  /** ids of widgets that live in the members' document */
+  readonly membersIds = new Set<string>();
+
+  /** Show (and edit, for editors) the replies of a board's members' document; null to stop. */
+  attachMembers(doc: Y.Doc | null) {
+    this.unobserveMembers?.();
+    const old = [...this.membersIds];
+    this.membersIds.clear();
+    this.members = doc;
+    const ids = new Set(old);
+    if (doc) {
+      getWidgetsMap(doc).forEach((_m, id) => ids.add(id));
+      this.unobserveMembers = this.observe(doc);
+    }
+    for (const id of old) if (!doc || !getWidgetsMap(doc).has(id)) this.raw.delete(id);
+    this.refresh(ids, doc ?? this.doc, true);
+  }
+
+  /** The document a widget lives in. */
+  docOf(id: string): Y.Doc {
+    return this.members && this.membersIds.has(id) ? this.members : this.doc;
+  }
+  private originOf(doc: Y.Doc) {
+    return doc === this.doc ? LOCAL_ORIGIN : MEMBERS_ORIGIN;
+  }
+  private ymapOf(id: string) {
+    return getWidgetsMap(this.docOf(id));
   }
 
   private loadAll() {
@@ -87,11 +129,14 @@ export class BoardStore {
     ymap.forEach((m, id) => {
       if (!(m instanceof Y.Map)) return;
       const w = widgetToJSON(id, m);
+      this.raw.set(id, w);
+      if (w.type === "reply") this.replyIds.add(id);
       this.widgets.set(id, w);
       if (w.type === "connector") this.attach(w);
       if (!this.maxZ || w.z > this.maxZ) this.maxZ = w.z;
       if (!this.minZ || w.z < this.minZ) this.minZ = w.z;
     });
+    if (this.replyIds.size) this.relayout(new Set());
     for (const w of this.widgets.values()) {
       const e = this.toEntry(w);
       this.entries.set(w.id, e);
@@ -101,27 +146,47 @@ export class BoardStore {
     this.emit();
   }
 
-  private refresh(ids: Set<string>) {
-    const ymap = getWidgetsMap(this.doc);
+  private refresh(ids: Set<string>, doc: Y.Doc, attaching = false) {
+    const ymap = getWidgetsMap(doc);
     const reindex = new Set<string>();
+    let replies = false;
     for (const id of ids) {
-      const prev = this.widgets.get(id);
+      const prev = this.raw.get(id);
       if (prev?.type === "connector") this.detach(prev);
+      if (prev?.type === "reply") replies = true;
       const m = ymap.get(id);
       if (m instanceof Y.Map) {
         const w = widgetToJSON(id, m);
+        this.raw.set(id, w);
+        if (doc !== this.doc) this.membersIds.add(id);
+        if (w.type === "reply") {
+          this.replyIds.add(id);
+          replies = true;
+        }
         this.widgets.set(id, w);
         if (w.type === "connector") this.attach(w);
         if (!this.maxZ || w.z > this.maxZ) this.maxZ = w.z;
         if (!this.minZ || w.z < this.minZ) this.minZ = w.z;
-      } else {
+      } else if (doc === this.docOf(id) || attaching) {
+        // (gone from this document; a widget of the other document with the same id stays)
+        this.raw.delete(id);
         this.widgets.delete(id);
+        this.replyIds.delete(id);
+        if (doc !== this.doc) this.membersIds.delete(id);
       }
       reindex.add(id);
       // connectors attached to a widget that moved, resized or went away move with it
       this.attached.get(id)?.forEach((c) => reindex.add(c));
+      if (this.anchors.has(id)) replies = true;
     }
-    for (const id of reindex) {
+    // replies in a column move with what they answer (M11, D74)
+    if (replies) for (const id of this.relayout(ids)) reindex.add(id);
+    this.reindex(reindex);
+    this.emit();
+  }
+
+  private reindex(ids: Iterable<string>) {
+    for (const id of ids) {
       const old = this.entries.get(id);
       if (old) {
         this.tree.remove(old);
@@ -133,7 +198,72 @@ export class BoardStore {
       this.entries.set(id, e);
       this.tree.insert(e);
     }
+  }
+
+  // ---- the reply columns (M11, D74) ----
+  /** widgets as stored (attached replies at their stored, unused place) */
+  readonly raw = new Map<string, WidgetData>();
+  readonly replyIds = new Set<string>();
+  /** widgets that have a column of replies (moving them moves the column) */
+  private anchors = new Set<string>();
+  layout: ReplyLayout = { place: new Map(), hidden: new Set(), columns: new Map() };
+  /** per-person folding of each column (kept on the device) */
+  private folds: Record<string, ReplyFold> = {};
+  private foldAllMode: ReplyFold | null = null;
+  setFolds(folds: Record<string, ReplyFold>) {
+    this.folds = folds;
+    this.reflowReplies();
+  }
+  get foldState() {
+    return this.folds;
+  }
+  foldOf(anchor: string): ReplyFold {
+    return this.folds[anchor] ?? this.foldAllMode ?? "auto";
+  }
+  setFold(anchor: string, f: ReplyFold) {
+    this.folds = { ...this.folds, [anchor]: f };
+    this.reflowReplies();
+  }
+  /** "fold all / unfold all" from the zoom bar */
+  foldAll(f: ReplyFold | null) {
+    this.foldAllMode = f;
+    this.folds = {};
+    this.reflowReplies();
+  }
+  get foldAllState() {
+    return this.foldAllMode;
+  }
+  /** keep the board's replies off this screen (the owner's "hide in public" for people who are not members, D75) */
+  private hideReplies = false;
+  setHideReplies(hide: boolean) {
+    if (hide === this.hideReplies) return;
+    this.hideReplies = hide;
+    this.reflowReplies();
+  }
+  reflowReplies() {
+    this.reindex(this.relayout(new Set()));
     this.emit();
+  }
+
+  /** Recompute the columns; returns ids whose shown box changed. */
+  private relayout(_changed: Set<string>): Set<string> {
+    const lay = layoutReplies((id) => this.raw.get(id), [...this.replyIds].map((id) => this.raw.get(id)!).filter(Boolean), (a) => this.foldOf(a));
+    const out = new Set<string>();
+    for (const id of this.replyIds) {
+      const r = this.raw.get(id);
+      if (!r) continue;
+      const cur = this.widgets.get(id);
+      if (lay.hidden.has(id) || (this.hideReplies && !this.membersIds.has(id))) {
+        if (cur) (this.widgets.delete(id), out.add(id));
+        continue;
+      }
+      const p = lay.place.get(id);
+      const next = p ? (cur && cur !== r && cur.x === p.x && cur.y === p.y && cur.h === p.h && sameRaw(cur, r) ? cur : { ...r, x: p.x, y: p.y, w: p.w, h: p.h }) : r;
+      if (next !== cur) (this.widgets.set(id, next), out.add(id));
+    }
+    this.layout = lay;
+    this.anchors = new Set([...lay.columns.keys(), ...[...this.replyIds].map((id) => this.raw.get(id)?.reply?.to).filter((x): x is string => !!x)]);
+    return out;
   }
 
   private attach(c: WidgetData) {
@@ -240,15 +370,15 @@ export class BoardStore {
   }
 
   updateMany(patches: [string, Partial<Omit<WidgetData, "id" | "text">>][]) {
+    // replies of the members' document (D78) change there (not part of undo)
+    const mine = patches.filter(([id]) => !this.membersIds.has(id));
+    const theirs = patches.filter(([id]) => this.membersIds.has(id));
+    if (theirs.length && this.members) this.members.transact(() => this.patchIn(getWidgetsMap(this.members!), theirs), MEMBERS_ORIGIN);
+    if (!mine.length) return;
+    patches = mine;
     const ymap = getWidgetsMap(this.doc);
     this.doc.transact(() => {
-      for (const [id, patch] of patches) {
-        const m = ymap.get(id);
-        if (!m) continue;
-        for (const [k, v] of Object.entries(patch)) m.set(k, withoutUndefined(v));
-        m.set("updatedBy", this.userId);
-        m.set("updatedAt", Date.now());
-      }
+      this.patchIn(ymap, patches);
       // keep the stored box of connectors that follow these widgets true (the server,
       // exports and older clients read it); the mirror is refreshed after this transaction
       const moved = patches.filter(([, p]) => "x" in p || "y" in p || "w" in p || "h" in p || "props" in p).map(([id]) => id);
@@ -269,9 +399,28 @@ export class BoardStore {
     }, LOCAL_ORIGIN);
   }
 
+  /** Write patches into one document's widgets. A reply moved by hand leaves its column (D74). */
+  private patchIn(ymap: Y.Map<Y.Map<unknown>>, patches: [string, Partial<Omit<WidgetData, "id" | "text">>][]) {
+    const moving = new Set(patches.filter(([, p]) => "x" in p || "y" in p).map(([id]) => id));
+    for (const [id, patch] of patches) {
+      const m = ymap.get(id);
+      if (!m) continue;
+      const raw = this.raw.get(id);
+      if (raw?.type === "reply" && raw.reply?.attached && ("x" in patch || "y" in patch)) {
+        // moved together with what it hangs on: it stays in the column
+        if (threadAnchorOf(raw, this.raw) && moving.has(threadAnchorOf(raw, this.raw)!)) continue;
+        m.set("reply", { ...raw.reply, attached: false });
+      }
+      for (const [k, v] of Object.entries(patch)) m.set(k, withoutUndefined(v));
+      m.set("updatedBy", this.userId);
+      m.set("updatedAt", Date.now());
+    }
+  }
+
   /** Apply a text edit as a minimal splice so concurrent edits merge. */
   setText(id: string, next: string) {
-    const m = getWidgetsMap(this.doc).get(id);
+    const doc = this.docOf(id);
+    const m = getWidgetsMap(doc).get(id);
     const t = m?.get("text");
     if (!(t instanceof Y.Text)) return;
     const prev = t.toString();
@@ -280,17 +429,17 @@ export class BoardStore {
     while (s < prev.length && s < next.length && prev[s] === next[s]) s++;
     let e = 0;
     while (e < prev.length - s && e < next.length - s && prev[prev.length - 1 - e] === next[next.length - 1 - e]) e++;
-    this.doc.transact(() => {
+    doc.transact(() => {
       if (prev.length - s - e > 0) t.delete(s, prev.length - s - e);
       if (next.length - s - e > 0) t.insert(s, next.slice(s, next.length - e));
       m!.set("updatedBy", this.userId);
       m!.set("updatedAt", Date.now());
-    }, LOCAL_ORIGIN);
+    }, this.originOf(doc));
   }
 
   /** Add, change (item) or remove (null) one checklist item (D63): items merge one by one. */
   setTodoItem(id: string, itemId: string, item: TodoItem | null) {
-    const m = getWidgetsMap(this.doc).get(id);
+    const m = this.ymapOf(id).get(id);
     if (!m) return;
     this.doc.transact(() => {
       let items = m.get("items");
@@ -308,18 +457,19 @@ export class BoardStore {
 
   /** The live rich-text fragment of a text widget, if it has one. */
   getRich(id: string): Y.XmlFragment | undefined {
-    const f = getWidgetsMap(this.doc).get(id)?.get("rich");
+    const f = this.ymapOf(id).get(id)?.get("rich");
     return f instanceof Y.XmlFragment ? f : undefined;
   }
 
   /** Mark a widget as edited by us (rich-text edits do not touch its keys). */
   touch(id: string) {
-    const m = getWidgetsMap(this.doc).get(id);
+    const doc = this.docOf(id);
+    const m = getWidgetsMap(doc).get(id);
     if (!m || m.get("updatedBy") === this.userId) return;
-    this.doc.transact(() => {
+    doc.transact(() => {
       m.set("updatedBy", this.userId);
       m.set("updatedAt", Date.now());
-    }, LOCAL_ORIGIN);
+    }, this.originOf(doc));
   }
 
   /** Delete widgets, and the connectors attached to them. */
@@ -332,7 +482,9 @@ export class BoardStore {
       const to = c?.props.to as { id?: string } | undefined;
       if ((from?.id && gone.has(from.id)) || (to?.id && gone.has(to.id))) gone.add(cid);
     }
-    this.doc.transact(() => gone.forEach((id) => ymap.delete(id)), LOCAL_ORIGIN);
+    const theirs = [...gone].filter((id) => this.membersIds.has(id));
+    if (theirs.length && this.members) this.members.transact(() => theirs.forEach((id) => getWidgetsMap(this.members!).delete(id)), MEMBERS_ORIGIN);
+    this.doc.transact(() => gone.forEach((id) => !this.membersIds.has(id) && ymap.delete(id)), LOCAL_ORIGIN);
   }
 
   bringToFront(ids: string[]) {
@@ -349,6 +501,18 @@ export class BoardStore {
     let z = minZ;
     this.updateMany(sorted.map((w) => [w.id, { z: (z = zBetween(undefined, z)) }]));
   }
+}
+
+/** Same stored widget apart from its place (a reply shown in its column keeps its object). */
+function sameRaw(shown: WidgetData, raw: WidgetData): boolean {
+  return shown.v === raw.v && shown.updatedAt === raw.updatedAt && shown.z === raw.z && shown.props === raw.props && shown.reply === raw.reply && shown.style === raw.style && shown.locked === raw.locked;
+}
+
+/** The widget at the top of an attached reply's column (what the column hangs on). */
+function threadAnchorOf(r: WidgetData, all: Map<string, WidgetData>): string | undefined {
+  let cur: WidgetData | undefined = r;
+  for (let i = 0; i < 50 && cur?.type === "reply" && cur.reply?.attached && cur.reply.to; i++) cur = all.get(cur.reply.to);
+  return cur && cur !== r ? cur.id : undefined;
 }
 
 /** Drop undefined entries of a props / style object (an option set back to its default is left out). */

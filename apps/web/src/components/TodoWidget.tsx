@@ -10,7 +10,7 @@ const generateKeyBetween = (a: string | null, b: string | null) => zBetween(a ??
 import { useBoard } from "../board-context.tsx";
 import { useStore } from "../richtext.tsx";
 import { ICON, Ico, TOOL_ICONS } from "../icons.tsx";
-import { useMembers } from "./Comments.tsx";
+import { useMembers } from "../reply-view.tsx";
 
 const newItemId = () => `i${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 const today = () => new Date().toISOString().slice(0, 10);

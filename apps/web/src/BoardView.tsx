@@ -11,7 +11,7 @@ import { Camera } from "./camera.ts";
 import { openSession, syncUrl, type Session, type SyncStatus } from "./sync.ts";
 import { seedBench } from "./bench.ts";
 import { runScenario } from "./scenarios.ts";
-import { api, errorMessage, moderationApi, notesApi, publishApi, type Board, type PluginInfo, type Guest, type User } from "./api.ts";
+import { api, errorMessage, moderationApi, notesApi, publishApi, repliesApi, type Board, type PluginInfo, type Guest, type User } from "./api.ts";
 import { useAuth } from "./auth.tsx";
 import { linkProps } from "./router.ts";
 import { ShareDialog } from "./components/ShareDialog.tsx";
@@ -24,7 +24,8 @@ import { Minimap } from "./components/Minimap.tsx";
 import { Toc, tocFrames } from "./components/Toc.tsx";
 import { Presenter } from "./components/Presenter.tsx";
 import { presentChannel, type PresentMessage } from "./present-channel.ts";
-import { CommentsLayer, CommentsPanel, pinAt, useComments } from "./components/Comments.tsx";
+import { anchorOf, canReplyTo, ImageLightbox, RepliesLayer, RepliesPanel, useReplies, useReplyFolds, type Compose, type ReplyAbilities } from "./components/Replies.tsx";
+import { ReplyViewContext, type ReplyViewState } from "./reply-view.tsx";
 import { usePlugins } from "./components/PluginWidget.tsx";
 import { Reflow } from "./components/Reflow.tsx";
 import { TogetherContext, TogetherStore } from "./together.tsx";
@@ -32,6 +33,8 @@ import { DotVoteBar, DotVoteDialog, StickiesToChecklist, TimerEditor, TodoEditor
 import { ICON, Ico, TOOL_ICONS, type IconType } from "./icons.tsx";
 import {
   IconCircleDot,
+  IconFoldDown,
+  IconFoldUp,
   IconArrowBackUp,
   IconArrowForwardUp,
   IconArrowNarrowRight,
@@ -157,9 +160,11 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         },
         onClosed: (reason) => lostRef.current(reason),
         onAuthFailed: (reason) => lostRef.current(reason),
+        // members see the members-only replies (D78)
+        members: !bench && !!board.member && !publicMode && !board.publishedView,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionKey, board.id, userId, bench, board.publishedView],
+    [sessionKey, board.id, userId, bench, board.publishedView, board.member, publicMode],
   );
   useEffect(() => () => session.destroy(), [session]);
 
@@ -222,10 +227,9 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const [tocOpen, setTocOpen] = useState(false);
   // presentation mode: index of the slide on screen, or null
   const [present, setPresent] = useState<number | null>(null);
-  // comments: pins and list shown, a thread card open, picking a spot for a new one
-  const [commentsOpen, setCommentsOpen] = useState(false);
-  const [showResolved, setShowResolved] = useState(false);
-  const [openThread, setOpenThread] = useState<string | null>(null);
+  // replies (M11): the side list, the writing place, picking a spot for a note
+  const [repliesOpen, setRepliesOpen] = useState(false);
+  const [compose, setCompose] = useState<Compose | null>(null);
   const [placing, setPlacing] = useState(false);
   const [minimapOpen, setMinimapOpen] = useState(() => window.innerWidth >= 768);
   const [stats, setStats] = useState({ rendered: 0, mode: "dom" as "dom" | "canvas" });
@@ -322,14 +326,26 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   const selected = [...selection].map((id) => store.widgets.get(id)).filter(Boolean) as WidgetData[];
   const one = selected.length === 1 ? selected[0] : undefined;
   const richEditor = useActiveEditor();
+  // who takes part (chat, votes, reactions, replies; D79): members other than viewers;
+  // logged-in visitors when the board treats them as participants; else the guest policy
+  const rp = board.replyPolicy ?? { enabled: true, hideInPublic: false, visitorsAsParticipants: false };
+  function takesPart(what: "chat" | "vote" | "react" | "reply"): boolean {
+    if (bench) return false;
+    if (what === "reply" && !rp.enabled) return false;
+    if (board.member) return board.role !== "viewer";
+    if (user && rp.visitorsAsParticipants) return true;
+    if (!user && !guest) return false;
+    return { chat: policy.canChat, vote: policy.canVote, react: policy.canReact, reply: policy.canReply ?? false }[what];
+  }
+  const canChat = takesPart("chat");
   const boardCtx = useMemo<BoardContextValue>(
-    () => ({ boardId: board.id, role: board.role, user, guest: guest ?? null, guestPolicy: board.guestPolicy, canEdit, online: !bench, onEvent: session.onEvent }),
-    [board.id, board.role, user, guest, board.guestPolicy, canEdit, bench, session],
+    () => ({ boardId: board.id, role: board.role, user, guest: guest ?? null, guestPolicy: board.guestPolicy, canEdit, canChat, canVote: takesPart("vote"), online: !bench, onEvent: session.onEvent }),
+    [board.id, board.role, user, guest, board.guestPolicy, canEdit, canChat, bench, session, board.member, rp.visitorsAsParticipants], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // ---- M9: reactions and dot votes (D66・D67) ----
-  const canReact = !!user || (isGuest && !!guest && policy.canReact);
-  const canVote = !!user || (isGuest && !!guest && policy.canVote);
+  const canReact = takesPart("react");
+  const canVote = takesPart("vote");
   const together = useMemo(() => new TogetherStore(board.id, canReact, canVote, !bench), [board.id, canReact, canVote, bench, session]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void together.load();
@@ -381,34 +397,101 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     setPluginMenu(false);
   };
 
-  // ---- comments ----
-  const comments = useComments({ boardId: board.id, online: !bench, me: user?.id ?? guest?.id ?? null, loggedIn: !!user, onEvent: session.onEvent });
-  const canComment = !!user || (isGuest && !!guest && policy.canChat);
-  const { markRead } = comments;
-  // a comment change on this board may be a notification for us: let the bell look again
-  useEffect(() => session.onEvent((e) => e.type === "comments" && window.dispatchEvent(new Event("hiroba:comments"))), [session]);
-  // "#c=<thread>" (from a notification): open the comments at that thread, once it is loaded
-  const threadLink = useRef(/^#c=([\w-]{1,64})$/.exec(location.hash)?.[1]);
+  // ---- replies with sticky notes (M11, D74〜D79) ----
+  const canReplyHere = takesPart("reply") && !board.publishedView;
+  const replies = useReplies({ boardId: board.id, store, online: !bench, loggedIn: !!user, me: user?.id ?? guest?.id ?? null, onEvent: session.onEvent });
+  const setFold = useReplyFolds(store, board.id);
+  const ab = useMemo<ReplyAbilities>(
+    () => ({
+      boardId: board.id,
+      canReply: canReplyHere,
+      canAttach: !isGuest || policy.canUploadImage,
+      isEditor: isMemberEditor && !publicMode,
+      isMember: !!board.member && !publicMode && !board.publishedView,
+      isAdmin: !!user?.isAdmin,
+      loggedIn: !!user,
+      me: user?.id ?? guest?.id ?? null,
+      publicBoard: board.visibility !== "private" && board.visibility !== "team",
+      assetsUrl: config?.assetsUrl ?? "",
+    }),
+    [board.id, canReplyHere, isGuest, policy.canUploadImage, isMemberEditor, publicMode, board.member, board.publishedView, user, guest, board.visibility, config?.assetsUrl],
+  );
+  // the owner's "hide replies in public" (D75): off the screens of people who are not members
+  useEffect(() => store.setHideReplies(!!rp.hideInPublic && !board.member), [store, rp.hideInPublic, board.member]);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [bigImage, setBigImage] = useState<string | null>(null);
+  const replyView = useMemo<ReplyViewState>(
+    () => ({ readAt: replies.readAt, me: ab.me, flash, assetsUrl: ab.assetsUrl, openImage: setBigImage }),
+    [replies.readAt, ab.me, flash, ab.assetsUrl],
+  );
+  /** Show a reply: open its column, go there and make it glow. */
+  const goToReply = useCallback(
+    (id: string) => {
+      if (!store.raw.has(id)) return false;
+      if (store.layout.hidden.has(id)) setFold(anchorOf(store, id), "open");
+      const w = store.widgets.get(id);
+      if (w) camera.animateTo(camera.centeredOn(w.x + w.w / 2, w.y + w.h / 2, Math.max(camera.zoom, 0.8)));
+      setFlash(id);
+      setTimeout(() => setFlash((f) => (f === id ? null : f)), 2600);
+      return true;
+    },
+    [store, camera, setFold],
+  );
+  // "#w=<widget>&r=<reply>" (from a notification): once the reply is there (members' replies come a little later)
+  const replyLink = useRef(new URLSearchParams(location.hash.slice(1)).get("r"));
   useEffect(() => {
-    const id = threadLink.current;
-    const t = id && comments.threads.find((x) => x.id === id);
-    if (!t) return;
-    threadLink.current = undefined;
-    setCommentsOpen(true);
-    setShowResolved(t.resolved);
-    setOpenThread(t.id);
-    const p = pinAt(t, store);
-    if (p) camera.animateTo(camera.centeredOn(p.x, p.y, Math.max(camera.zoom, 0.8)));
-  }, [comments.threads, store, camera]);
+    const id = replyLink.current;
+    if (id && goToReply(id)) replyLink.current = null;
+  }, [storeVersion, goToReply]);
   useEffect(() => {
-    if (commentsOpen) void markRead();
-  }, [commentsOpen, comments.threads, markRead]);
+    const onNav = () => {
+      const id = new URLSearchParams(location.hash.slice(1)).get("r");
+      if (id && !goToReply(id)) replyLink.current = id;
+    };
+    window.addEventListener("hiroba:navigate", onNav);
+    window.addEventListener("popstate", onNav);
+    return () => (window.removeEventListener("hiroba:navigate", onNav), window.removeEventListener("popstate", onNav));
+  }, [goToReply]);
+  useEffect(() => {
+    if (repliesOpen) replies.markRead();
+  }, [repliesOpen, replies]);
   useEffect(() => {
     if (!placing) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setPlacing(false);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [placing]);
+  // participants (who cannot select) get the buttons for the widget under the pointer
+  const [hovered, setHovered] = useState<string | null>(null);
+  useEffect(() => {
+    if (bench || !rp.enabled) return;
+    let t = 0;
+    const onMove = (e: PointerEvent) => {
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest(".reply-tools, .reply-badge")) return void clearTimeout(t);
+      const id = el?.closest<HTMLElement>("[data-wid]")?.dataset.wid ?? null;
+      clearTimeout(t);
+      if (id) setHovered(id);
+      else t = window.setTimeout(() => setHovered(null), 600);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerdown", onMove);
+    return () => (clearTimeout(t), window.removeEventListener("pointermove", onMove), window.removeEventListener("pointerdown", onMove));
+  }, [bench, rp.enabled]);
+  const focusId = one?.id ?? (viewMode || !canEdit ? hovered : null);
+  /** "R": reply to the selected (or pointed at) widget; otherwise R stays the shape tool. */
+  const onReplyKey = () => {
+    if (!canReplyHere || !focusId || !canReplyTo(store.widgets.get(focusId))) return false;
+    setCompose({ kind: "new", to: focusId });
+    return true;
+  };
+  /** Delete widgets: a reply that has replies goes through the server (it leaves "(削除された返信)", D74). */
+  const removeWidgets = (ids: string[]) => {
+    const hasKids = (id: string) => store.raw.get(id)?.type === "reply" && [...store.replyIds].some((c) => store.raw.get(c)?.reply?.to === id);
+    const viaServer = ids.filter(hasKids);
+    store.remove(ids.filter((id) => !viaServer.includes(id)));
+    for (const id of viaServer) void repliesApi.remove(board.id, id).catch((e) => setToast({ text: errorMessage(e), error: true }));
+  };
 
   // ---- presentation mode ----
   const slides = useMemo(() => tocFrames(store), [store, storeVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -434,7 +517,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
     history.replaceState(null, "", camera.hashOverride);
   }, [camera, present]);
   // ---- presenter window (BroadcastChannel) and "watch together" (awareness) ----
-  const isMember = isMemberEditor || (board.role === "viewer" && !publicMode && !board.publishedView && !!user);
+  const isMember = !!board.member && !publicMode && !board.publishedView && !!user;
   const [following, setFollowing] = useState<number | null>(null); // awareness client id of the presenter we follow
   const aw = session.provider?.awareness ?? null;
   const presentRef = useRef(present);
@@ -514,7 +597,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
   return (
     <BoardContext.Provider value={boardCtx}>
     <TogetherContext.Provider value={togetherCtx}>
-    <div className={`app${present !== null ? " presenting" : ""}${commentsOpen ? " commenting" : ""}`}>
+    <ReplyViewContext.Provider value={replyView}>
+    <div className={`app${present !== null ? " presenting" : ""}${repliesOpen ? " commenting" : ""}`}>
       {reflow && (
         <Reflow store={store} assetsUrl={config?.assetsUrl ?? ""} onOpenUrl={(url) => window.open(url, "_blank", "noopener,noreferrer")} />
       )}
@@ -539,6 +623,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         onFiles={canEdit && !viewMode && canAddImages ? insertImages : undefined}
         boardId={board.id}
         snap={snap && canEdit && !viewMode}
+        onRemove={removeWidgets}
+        onReplyKey={onReplyKey}
       />
       <input
         ref={fileRef}
@@ -627,14 +713,14 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         )}
         {!bench && !reflow && (
           <button
-            className={`history-btn comments-btn${commentsOpen ? " on" : ""}`}
-            onClick={() => (setCommentsOpen((o) => !o), setPlacing(false), setOpenThread(null))}
-            title="コメント"
-            aria-label={comments.unread ? `コメント (未読 ${comments.unread})` : "コメント"}
+            className={`history-btn comments-btn${repliesOpen ? " on" : ""}`}
+            onClick={() => (setRepliesOpen((o) => !o), setPlacing(false))}
+            title="返信の一覧"
+            aria-label={replies.unread ? `返信 (新しい返信 ${replies.unread})` : "返信"}
           >
             <Ico icon={IconMessageDots} />
-            <span className="long">コメント</span>
-            {comments.unread > 0 && <span className="unread">{comments.unread}</span>}
+            <span className="long">返信</span>
+            {replies.unread > 0 && <span className="unread">{replies.unread}</span>}
           </button>
         )}
         {!bench && !publicMode && user && isMemberEditor && !reflow && (
@@ -752,36 +838,35 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         </div>
       )}
 
-      {commentsOpen && present === null && !reflow && (
-        <>
-          <CommentsLayer
-            store={store}
-            camera={camera}
-            threads={comments.threads}
-            showResolved={showResolved}
-            open={openThread}
-            setOpen={setOpenThread}
-            placing={placing}
-            setPlacing={setPlacing}
-            canWrite={canComment}
-            reload={comments.load}
-          />
-          <CommentsPanel
-            threads={comments.threads}
-            store={store}
-            showResolved={showResolved}
-            setShowResolved={setShowResolved}
-            canWrite={canComment}
-            onAdd={() => (setPlacing(true), setOpenThread(null))}
-            onGo={(t) => {
-              const p = pinAt(t, store);
-              if (p) camera.animateTo(camera.centeredOn(p.x, p.y, Math.max(camera.zoom, 0.8)));
-              setOpenThread(t.id);
-            }}
-            onClose={() => (setCommentsOpen(false), setPlacing(false), setOpenThread(null))}
-          />
-        </>
+      {!bench && (
+        <RepliesLayer
+          store={store}
+          camera={camera}
+          ab={ab}
+          focus={focusId}
+          compose={compose}
+          setCompose={setCompose}
+          placing={placing}
+          setPlacing={setPlacing}
+          setFold={setFold}
+          watches={replies.watches}
+          setWatch={replies.setWatch}
+          readAt={replies.readAt}
+          onToast={(text, error) => setToast({ text, error })}
+          hidden={present !== null || reflow}
+        />
       )}
+      {repliesOpen && present === null && !reflow && (
+        <RepliesPanel
+          store={store}
+          ab={ab}
+          readAt={replies.readAt}
+          onGo={(id) => goToReply(id)}
+          onAddNote={() => (setPlacing(true), setCompose(null))}
+          onClose={() => (setRepliesOpen(false), setPlacing(false))}
+        />
+      )}
+      {bigImage && <ImageLightbox src={bigImage} onClose={() => setBigImage(null)} />}
       {present !== null && (
         <Presenter
           slides={slides}
@@ -828,6 +913,8 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           boardId={bench ? undefined : board.id}
           store={store}
           canReorder={isMemberEditor && !publicMode && !bench}
+          newReplies={replies.unread}
+          onReplies={() => setRepliesOpen(true)}
           onPresent={(i) => startPresentation(i)}
           onJump={(id) => {
             apiRef.current?.runAction({ kind: "jumpToWidget", widgetId: id });
@@ -843,6 +930,22 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         <button className={minimapOpen ? "on" : ""} onClick={() => setMinimapOpen((o) => !o)} aria-label="ミニマップ" title="ミニマップ">
           <Ico icon={IconMap} />
         </button>
+        {store.replyIds.size > 0 && (
+          <button
+            onClick={() => {
+              store.foldAll(store.foldAllState === "closed" ? "open" : "closed");
+              try {
+                localStorage.removeItem(`hiroba:reply-folds:${board.id}`);
+              } catch {
+                /* ignore */
+              }
+            }}
+            aria-label={store.foldAllState === "closed" ? "返信をすべて広げる" : "返信をすべてたたむ"}
+            title={store.foldAllState === "closed" ? "返信をすべて広げる" : "返信をすべてたたむ"}
+          >
+            <Ico icon={store.foldAllState === "closed" ? IconFoldDown : IconFoldUp} />
+          </button>
+        )}
         {canEdit && !viewMode && (
           <>
             <span className="zoombar-sep" />
@@ -866,7 +969,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
           <div className="row">
             <span className="muted">{selected.length === 1 ? typeLabel(one!.type) : `${selected.length} 個選択`}</span>
           </div>
-          <StyleEditor store={store} selected={selected.filter(mayChange)} />
+          <StyleEditor store={store} selected={selected.filter((w) => mayChange(w) && w.type !== "reply")} />
           {selected.some((w) => w.type === "shape" && mayChange(w)) && <ShapeEditor store={store} shapes={selected.filter((w) => w.type === "shape" && mayChange(w))} />}
           {richEditor && one?.type === "text" && <RichTools editor={richEditor} boardId={bench ? undefined : board.id} />}
           {selected.some((w) => w.type === "connector" && mayChange(w)) && <ConnectorEditor store={store} lines={selected.filter((w) => w.type === "connector" && mayChange(w))} />}
@@ -951,7 +1054,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
             <button
               className="danger"
               onClick={() => {
-                store.remove(selected.filter((w) => !w.locked).map((w) => w.id));
+                removeWidgets(selected.filter((w) => !w.locked).map((w) => w.id));
                 setSelection(new Set());
               }}
             >
@@ -1002,6 +1105,7 @@ export function BoardView({ board, user, bench, onBoardChange, onAccessLost, pub
         </div>
       )}
     </div>
+    </ReplyViewContext.Provider>
     </TogetherContext.Provider>
     </BoardContext.Provider>
   );
